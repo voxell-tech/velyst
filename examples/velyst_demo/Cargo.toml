@@ -12,6 +12,8 @@ velyst = { workspace = true }
 
 bevy = { workspace = true, features = [
   "2d",
+  "picking",
+  "bevy_ui_widgets",
   "file_watcher",
   "x11",
   "wayland",

@@ -2,8 +2,8 @@ use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 use bevy::ui::ContentSize;
 use bevy_vello::prelude::*;
-use imaging_vello::VelloSceneSink;
 use imaging_vello::vello;
+use imaging_vello::{VelloScene, VelloSceneSink};
 use kanva::prelude::*;
 use typst::layout::{Abs, Axes, Frame, Region, Size};
 use vello::Scene;
@@ -305,14 +305,14 @@ fn kanva_to_scene(
 
     let surface_clip = Rect::new(0.0, 0.0, w, h);
 
-    let mut inner = Scene::new();
+    let mut inner = VelloScene::new();
     let mut sink = VelloSceneSink::new(&mut inner, surface_clip);
     kanva.render(&mut sink);
     let _ = sink.finish();
 
     let mut scene = Scene::new();
     scene.append(
-        &inner,
+        inner.native(),
         Some(Affine::translate((
             -w * anchor.x as f64,
             -h * anchor.y as f64,
@@ -328,14 +328,14 @@ fn frame_to_scene(frame: &Frame, anchor: Vec2) -> Scene {
 
     let surface_clip = Rect::new(0.0, 0.0, w, h);
 
-    let mut inner = Scene::new();
+    let mut inner = VelloScene::new();
     let mut sink = VelloSceneSink::new(&mut inner, surface_clip);
     typst_imaging::render_frame(frame, &mut sink);
     let _ = sink.finish();
 
     let mut scene = Scene::new();
     scene.append(
-        &inner,
+        inner.native(),
         Some(Affine::translate((
             -w * anchor.x as f64,
             -h * anchor.y as f64,
