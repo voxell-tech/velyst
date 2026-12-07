@@ -1,6 +1,9 @@
 use std::str::FromStr;
 
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui::Pressed;
+use bevy::ui_widgets::Button;
 use velyst::bevy_vello::prelude::*;
 use velyst::prelude::*;
 use velyst::typst::model::HeadingElem;
@@ -79,6 +82,7 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
                         ..default()
                     },
                     Button,
+                    Hovered::default(),
                 ));
             };
 
@@ -119,17 +123,23 @@ fn perf_metrics(
 }
 
 fn button_interaction(
-    mut q_buttons: Query<
-        (&mut VelystFunc<ButtonFunc>, &Interaction),
-        Changed<Interaction>,
-    >,
+    mut q_buttons: Query<(
+        &mut VelystFunc<ButtonFunc>,
+        &Hovered,
+        Has<Pressed>,
+    )>,
 ) {
-    for (mut func, interaction) in q_buttons.iter_mut() {
-        func.data.interaction_state = match interaction {
-            Interaction::Pressed => 2,
-            Interaction::Hovered => 1,
-            Interaction::None => 0,
+    for (mut func, hovered, pressed) in q_buttons.iter_mut() {
+        let interaction_state = match (pressed, hovered.get()) {
+            (true, _) => 2,
+            (false, true) => 1,
+            (false, false) => 0,
         };
+
+        // Only write on change to avoid recompiling every frame.
+        if func.data.interaction_state != interaction_state {
+            func.data.interaction_state = interaction_state;
+        }
     }
 }
 

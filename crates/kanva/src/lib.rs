@@ -695,7 +695,7 @@ mod tests {
         let Draw::Fill { brush, .. } = scene.draw_op(id) else {
             panic!("expected Draw::Fill, got {:?}", scene.draw_op(id))
         };
-        assert_eq!(*brush, override_brush);
+        assert_eq!(*brush, override_brush.into());
     }
 
     #[test]
@@ -838,7 +838,7 @@ mod tests {
         else {
             panic!("expected Draw::Fill, got {:?}", scene.draw_op(id))
         };
-        assert_eq!(*first_brush, Brush::Solid(Color::WHITE));
+        assert_eq!(*first_brush, Brush::Solid(Color::WHITE).into());
 
         kanva.clear_mods();
 
@@ -858,6 +858,6 @@ mod tests {
         else {
             panic!("expected Draw::Fill, got {:?}", scene.draw_op(id))
         };
-        assert_eq!(*second_brush, original);
+        assert_eq!(*second_brush, original.into());
     }
 }

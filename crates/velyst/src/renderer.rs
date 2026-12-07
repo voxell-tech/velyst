@@ -2,8 +2,14 @@ use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 use bevy::ui::ContentSize;
 use bevy_vello::prelude::*;
-use imaging_vello::VelloSceneSink;
+use imaging::filter::FilterEffectsRef;
+use imaging::record::Glyph;
+use imaging::{
+    BlurredRoundedRect, ClipRef, ContextRef, FillRef, GlyphRunRef,
+    GroupRef, PaintSink, StrokeRef,
+};
 use imaging_vello::vello;
+use imaging_vello::{VelloScene, VelloSceneSink};
 use kanva::prelude::*;
 use typst::layout::{Abs, Axes, Frame, Region, Size};
 use vello::Scene;
@@ -305,14 +311,16 @@ fn kanva_to_scene(
 
     let surface_clip = Rect::new(0.0, 0.0, w, h);
 
-    let mut inner = Scene::new();
+    let mut inner = VelloScene::new();
     let mut sink = VelloSceneSink::new(&mut inner, surface_clip);
     kanva.render(&mut sink);
-    let _ = sink.finish();
+    if let Err(err) = sink.finish() {
+        warn!("Kanva content could not be drawn: {err}");
+    }
 
     let mut scene = Scene::new();
     scene.append(
-        &inner,
+        inner.native(),
         Some(Affine::translate((
             -w * anchor.x as f64,
             -h * anchor.y as f64,
@@ -328,20 +336,77 @@ fn frame_to_scene(frame: &Frame, anchor: Vec2) -> Scene {
 
     let surface_clip = Rect::new(0.0, 0.0, w, h);
 
-    let mut inner = Scene::new();
+    let mut inner = VelloScene::new();
     let mut sink = VelloSceneSink::new(&mut inner, surface_clip);
-    typst_imaging::render_frame(frame, &mut sink);
-    let _ = sink.finish();
+    typst_imaging::render_frame(frame, &mut Unfiltered(&mut sink));
+    if let Err(err) = sink.finish() {
+        warn!("Typst frame could not be drawn: {err}");
+    }
 
     let mut scene = Scene::new();
     scene.append(
-        &inner,
+        inner.native(),
         Some(Affine::translate((
             -w * anchor.x as f64,
             -h * anchor.y as f64,
         ))),
     );
     scene
+}
+
+/// Forwards to the inner sink with every group's filters removed.
+///
+/// SVG images in a Typst frame can carry filters (such as a Gaussian
+/// blur), which [`VelloSceneSink`] rejects by discarding the whole
+/// recording. Dropping them draws the filtered content unfiltered and
+/// keeps the rest of the frame.
+struct Unfiltered<S>(S);
+
+impl<S: PaintSink> PaintSink for Unfiltered<S> {
+    fn push_context(&mut self, context: ContextRef<'_>) {
+        self.0.push_context(context);
+    }
+
+    fn pop_context(&mut self) {
+        self.0.pop_context();
+    }
+
+    fn push_clip(&mut self, clip: ClipRef<'_>) {
+        self.0.push_clip(clip);
+    }
+
+    fn pop_clip(&mut self) {
+        self.0.pop_clip();
+    }
+
+    fn push_group(&mut self, mut group: GroupRef<'_>) {
+        group.filters = FilterEffectsRef::Chain(&[]);
+        self.0.push_group(group);
+    }
+
+    fn pop_group(&mut self) {
+        self.0.pop_group();
+    }
+
+    fn fill(&mut self, draw: FillRef<'_>) {
+        self.0.fill(draw);
+    }
+
+    fn stroke(&mut self, draw: StrokeRef<'_>) {
+        self.0.stroke(draw);
+    }
+
+    fn glyph_run(
+        &mut self,
+        draw: GlyphRunRef<'_>,
+        glyphs: &mut dyn Iterator<Item = Glyph>,
+    ) {
+        self.0.glyph_run(draw, glyphs);
+    }
+
+    fn blurred_rounded_rect(&mut self, draw: BlurredRoundedRect) {
+        self.0.blurred_rounded_rect(draw);
+    }
 }
 
 /// The laid-out Typst frame, ready to be rendered.
@@ -399,5 +464,34 @@ impl WorldScene {
     pub fn with_height(mut self, height: impl Into<f64>) -> Self {
         self.height = Some(height.into());
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use imaging::Filter;
+    use imaging::peniko::Color;
+
+    use super::*;
+
+    #[test]
+    fn filtered_group_draws_unfiltered() {
+        let mut inner = VelloScene::new();
+        let mut sink = VelloSceneSink::new(
+            &mut inner,
+            Rect::new(0.0, 0.0, 32.0, 32.0),
+        );
+        let mut unfiltered = Unfiltered(&mut sink);
+        unfiltered.push_group(
+            GroupRef::new().with_filters(&[Filter::blur(2.0)]),
+        );
+        unfiltered.fill(FillRef::new(
+            Rect::new(4.0, 4.0, 28.0, 28.0),
+            Color::WHITE,
+        ));
+        unfiltered.pop_group();
+
+        assert!(sink.finish().is_ok());
+        assert!(!inner.native().encoding().is_empty());
     }
 }

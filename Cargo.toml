@@ -18,12 +18,12 @@ kanva_svg = { path = "crates/kanva_svg", version = "0.0.1" }
 kanva_typst = { path = "crates/kanva_typst", version = "0.0.1" }
 
 # Bevy dependencies
-bevy = { version = "0.19", default-features = false }
-bevy_vello = "0.14"
+bevy = { version = "0.20", default-features = false }
+bevy_vello = "0.15"
 # Imaging dependencies
-imaging = { version = "0.0.1", default-features = false }
-svg_imaging = { version = "0.0.1", default-features = false }
-imaging_vello = { version = "0.0.2", default-features = false, features = ["vello-0-9"] }
+imaging = { version = "0.0.2", default-features = false }
+svg_imaging = { version = "0.0.2", default-features = false }
+imaging_vello = { version = "0.0.3", default-features = false }
 # Typst dependencies
 typst = "0.15"
 typst-library = "0.15"
