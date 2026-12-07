@@ -59,6 +59,9 @@ pub struct Kanva {
     fills: Vec<KanvaFill>,
     strokes: Vec<KanvaStroke>,
     index: HashMap<Box<str>, NodeIndex>,
+    /// Every labeled node in build order, repeated labels included.
+    /// The index keeps only the last node of each label.
+    ordered: Vec<(Box<str>, NodeIndex)>,
     /// Per-path field overrides.
     pub path_mods: PathMods,
     /// Per-group field overrides.
@@ -81,6 +84,14 @@ impl Kanva {
     /// Labels are assigned during build via [`imaging::ContextRef`].
     pub fn query(&self, label: &str) -> Option<NodeIndex> {
         self.index.get(label).copied()
+    }
+
+    /// Every labeled node in build order, repeated labels included.
+    ///
+    /// [`Self::query`] returns only the last node of a label; use
+    /// this to visit every node that shares one.
+    pub fn labelled(&self) -> &[(Box<str>, NodeIndex)] {
+        &self.ordered
     }
 
     /// Look up a labeled group and return its [`GroupId`] directly.
@@ -120,6 +131,17 @@ impl Kanva {
     /// bounds.
     pub fn get_stroke(&self, id: StrokeId) -> Option<&KanvaStroke> {
         self.strokes.get(id.get())
+    }
+
+    /// Every stored fill, to restyle paints in place (for example,
+    /// to recolor for a theme).
+    pub fn fills_mut(&mut self) -> &mut [KanvaFill] {
+        &mut self.fills
+    }
+
+    /// Every stored stroke, to restyle paints in place.
+    pub fn strokes_mut(&mut self) -> &mut [KanvaStroke] {
+        &mut self.strokes
     }
 
     /// Returns the geometry at `id`, or `None` if out of bounds.
