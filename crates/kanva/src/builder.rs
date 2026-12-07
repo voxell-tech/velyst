@@ -47,6 +47,9 @@ impl KanvaBuilder {
     fn push_path(&mut self, path: KanvaPath) -> usize {
         let idx = self.kanva.paths.len();
         if let Some(label) = self.pending_label.take() {
+            self.kanva
+                .ordered
+                .push((label.clone(), NodeIndex::Path(idx)));
             self.kanva.index.insert(label, NodeIndex::Path(idx));
         }
         self.kanva.paths.push(path);
@@ -113,6 +116,9 @@ impl KanvaBuilder {
     fn push_group_entry(&mut self, group: Group) {
         let idx = GroupId::new(self.kanva.groups.len());
         if let Some(label) = self.pending_label.take() {
+            self.kanva
+                .ordered
+                .push((label.clone(), NodeIndex::Group(idx)));
             self.kanva.index.insert(label, NodeIndex::Group(idx));
         }
         let cmd_start = self.kanva.commands.len();
@@ -395,6 +401,32 @@ mod tests {
         assert!(k.groups.is_empty());
         assert!(k.paths.is_empty());
         assert!(k.index.is_empty());
+    }
+
+    #[test]
+    fn labelled_keeps_repeats_in_build_order() {
+        let mut b = KanvaBuilder::new();
+        let brush = Brush::default();
+        KanvaSink::push_context(&mut b, "a");
+        draw_fill(&mut b, &brush);
+        KanvaSink::push_context(&mut b, "b");
+        KanvaSink::push_group(&mut b, Group::default());
+        KanvaSink::pop_group(&mut b);
+        KanvaSink::push_context(&mut b, "a");
+        draw_fill(&mut b, &brush);
+        let k = b.build();
+
+        let labelled: Vec<_> =
+            k.labelled().iter().map(|(l, n)| (&**l, *n)).collect();
+        assert_eq!(
+            labelled,
+            [
+                ("a", NodeIndex::Path(0)),
+                ("b", NodeIndex::Group(GroupId::new(0))),
+                ("a", NodeIndex::Path(1)),
+            ]
+        );
+        assert_eq!(k.query("a"), Some(NodeIndex::Path(1)));
     }
 
     #[test]
