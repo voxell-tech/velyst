@@ -1,3 +1,6 @@
+use std::io;
+use std::path::{Component, Path};
+
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, AsyncReadExt, LoadContext};
 use bevy::platform::collections::HashMap;
@@ -84,15 +87,12 @@ impl AssetLoader for VelystSourceLoader {
         let mut text = String::new();
         reader.read_to_string(&mut text).await?;
 
-        let path = load_context.path().to_string();
+        let path = typst_path(load_context.path().path())?;
         let source = Source::new(
             FileId::new(RootedPath::new(
                 typst::syntax::VirtualRoot::Project,
                 VirtualPath::new(&path).map_err(|e| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        e,
-                    )
+                    io::Error::new(io::ErrorKind::InvalidInput, e)
                 })?,
             )),
             text,
@@ -103,6 +103,79 @@ impl AssetLoader for VelystSourceLoader {
 
     fn extensions(&self) -> &[&str] {
         &["typ"]
+    }
+}
+
+/// The Typst path of an asset: its components joined with `/`.
+///
+/// Splitting by components follows the platform's separators, so a
+/// Windows path such as `typst\ui.typ` (as the file watcher reports
+/// it on hot reload) gives `typst/ui.typ`, the same path as the first
+/// load. Elsewhere a backslash stays part of the name, and Typst
+/// rejects it. The asset source and label are not part of the path.
+fn typst_path(path: &Path) -> io::Result<String> {
+    let invalid = |msg: &str| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{msg}: {}", path.display()),
+        )
+    };
+    path.components()
+        .filter(|c| *c != Component::CurDir)
+        .map(|c| match c {
+            Component::Normal(s) => s
+                .to_str()
+                .ok_or_else(|| invalid("asset path is not UTF-8")),
+            _ => Err(invalid(
+                "asset path is not a plain relative path",
+            )),
+        })
+        .collect::<io::Result<Vec<_>>>()
+        .map(|parts| parts.join("/"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::typst_path;
+
+    #[test]
+    fn forward_slashes_are_kept() {
+        let path = Path::new("typst/client/in_lobby.typ");
+        assert_eq!(
+            typst_path(path).unwrap(),
+            "typst/client/in_lobby.typ"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn backslashes_become_forward_slashes() {
+        let path = Path::new(r"typst\client\in_lobby.typ");
+        assert_eq!(
+            typst_path(path).unwrap(),
+            "typst/client/in_lobby.typ"
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn backslash_stays_in_the_name() {
+        let path = Path::new(r"typst\in_lobby.typ");
+        assert_eq!(typst_path(path).unwrap(), r"typst\in_lobby.typ");
+    }
+
+    #[test]
+    fn current_dir_is_skipped() {
+        let path = Path::new("./typst/in_lobby.typ");
+        assert_eq!(typst_path(path).unwrap(), "typst/in_lobby.typ");
+    }
+
+    #[test]
+    fn parent_and_absolute_paths_are_rejected() {
+        assert!(typst_path(Path::new("../outside.typ")).is_err());
+        assert!(typst_path(Path::new("/abs/main.typ")).is_err());
     }
 }
 
