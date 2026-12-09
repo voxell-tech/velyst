@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/voxell-tech/velyst/main/.github/assets/velyst-logo.svg" alt="Velyst" width="160">
+</p>
+
 # Velyst
 
 [![License](https://img.shields.io/badge/license-MIT%2FApache-blue.svg)](https://github.com/voxell-tech/velyst#license)
@@ -9,9 +13,7 @@
 
 Interactive [Typst](https://typst.app) content creator using [Vello](https://github.com/linebender/vello) and [Bevy](https://bevyengine.org).
 
-![hello world](./.github/assets/hello_world.gif)
-
-*Associated example [here](./examples/hello_world.rs)!*
+<https://github.com/user-attachments/assets/d8306803-2f89-4b00-aad2-815a13010844>
 
 ## Quickstart
 

@@ -1,5 +1,7 @@
 /target
 *.pdf
 *.svg
+# Except the README's own pictures, such as the logo.
+!.github/assets/*.svg
 **/typst_packages/
 .DS_Store
