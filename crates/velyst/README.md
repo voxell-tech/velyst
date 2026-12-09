@@ -13,7 +13,7 @@
 
 Interactive [Typst](https://typst.app) content creator using [Vello](https://github.com/linebender/vello) and [Bevy](https://bevyengine.org).
 
-https://github.com/user-attachments/assets/076240bb-5f8b-4151-a5ba-bd34f783817f
+https://github.com/user-attachments/assets/c9e822d0-cb0b-48de-9507-6b9b645d294e
 
 ## Quickstart
 
