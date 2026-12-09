@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/velyst-logo.svg" alt="Velyst" width="160">
+  <img src="https://raw.githubusercontent.com/voxell-tech/velyst/main/.github/assets/velyst-logo.svg" alt="Velyst" width="160">
 </p>
 
 # Velyst
@@ -14,7 +14,7 @@
 Interactive [Typst](https://typst.app) content creator using [Vello](https://github.com/linebender/vello) and [Bevy](https://bevyengine.org).
 
 <p align="center">
-  <img src=".github/assets/hero.webp" alt="A turbofan's Brayton cycle, typeset and plotted live with Velyst.">
+  <img src="https://raw.githubusercontent.com/voxell-tech/velyst/main/.github/assets/hero.webp" alt="A turbofan's Brayton cycle, typeset and plotted live with Velyst.">
 </p>
 
 ## Quickstart
