@@ -1,3 +1,7 @@
+<p align="center">
+  <img src=".github/assets/velyst-logo.svg" alt="Velyst" width="160">
+</p>
+
 # Velyst
 
 [![License](https://img.shields.io/badge/license-MIT%2FApache-blue.svg)](https://github.com/voxell-tech/velyst#license)
