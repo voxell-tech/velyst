@@ -13,9 +13,7 @@
 
 Interactive [Typst](https://typst.app) content creator using [Vello](https://github.com/linebender/vello) and [Bevy](https://bevyengine.org).
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/voxell-tech/velyst/main/.github/assets/hero.webp" alt="A turbofan's Brayton cycle, typeset and plotted live with Velyst.">
-</p>
+https://github.com/user-attachments/assets/076240bb-5f8b-4151-a5ba-bd34f783817f
 
 ## Quickstart
 
