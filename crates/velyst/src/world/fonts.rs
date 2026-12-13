@@ -96,19 +96,60 @@ impl TypstFonts {
         self.add_embedded();
     }
 
+    /// Adds the fonts in `data`: a font file's bytes, or a
+    /// collection's. Returns how many were added. This is how a
+    /// browser, which has no font folders or system fonts, gets
+    /// fonts.
+    pub fn add_bytes(&mut self, data: Bytes) -> usize {
+        let mut added = 0;
+        for (i, font) in Font::iter(data).enumerate() {
+            self.book.push(font.info().clone());
+            self.fonts.push(FontSlot {
+                path: PathBuf::new(),
+                index: i as u32,
+                font: OnceLock::from(Some(font)),
+            });
+            added += 1;
+        }
+        added
+    }
+
     /// Add fonts that are embedded in the binary.
     #[cfg(feature = "embed-fonts")]
     fn add_embedded(&mut self) {
         for data in typst_assets::fonts() {
-            let buffer = Bytes::new(data);
-            for (i, font) in Font::iter(buffer).enumerate() {
-                self.book.push(font.info().clone());
-                self.fonts.push(FontSlot {
-                    path: PathBuf::new(),
-                    index: i as u32,
-                    font: OnceLock::from(Some(font)),
-                });
-            }
+            self.add_bytes(Bytes::new(data));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(feature = "embed-fonts")]
+    #[test]
+    fn fonts_added_from_bytes_are_in_the_book() {
+        let mut fonts = TypstFonts {
+            book: LazyHash::new(FontBook::new()),
+            fonts: Vec::new(),
+        };
+        let data = typst_assets::fonts().next().unwrap();
+        assert_eq!(fonts.add_bytes(Bytes::new(data)), 1);
+        assert_eq!(fonts.fonts.len(), 1);
+        assert!(fonts.book.info(0).is_some());
+        assert!(fonts.fonts[0].get().is_some());
+    }
+
+    #[test]
+    fn bytes_that_are_no_font_add_none() {
+        let mut fonts = TypstFonts {
+            book: LazyHash::new(FontBook::new()),
+            fonts: Vec::new(),
+        };
+        assert_eq!(
+            fonts.add_bytes(Bytes::new(b"not a font".to_vec())),
+            0
+        );
     }
 }
