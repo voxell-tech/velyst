@@ -76,6 +76,11 @@ static DOWNLOADING: Mutex<()> = Mutex::new(());
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
 
+/// How long a package download waits to connect to Typst Universe.
+#[cfg(not(target_arch = "wasm32"))]
+const CONNECT_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(30);
+
 /// Downloads a package from `packages.typst.org` and extracts it into
 /// `dest`.
 #[cfg(not(target_arch = "wasm32"))]
@@ -95,7 +100,12 @@ fn download_package(
     let failed = |e: &dyn std::fmt::Display| {
         PackageError::NetworkFailed(Some(eco_format!("{e}")))
     };
-    let response = match ureq::get(&url).call() {
+    let response = match ureq::get(&url)
+        .config()
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .build()
+        .call()
+    {
         Ok(response) => response,
         Err(ureq::Error::StatusCode(404)) => {
             return Err(FileError::Package(PackageError::NotFound(
