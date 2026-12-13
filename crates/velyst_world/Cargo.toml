@@ -1,0 +1,38 @@
+[package]
+name = "velyst_world"
+description = "Velyst's Typst world: files, fonts, packages, the clock, and compiling with diagnostics, on bevy_ecs and bevy_app alone."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bevy_ecs = { workspace = true }
+bevy_app = { workspace = true }
+bevy_derive = { workspace = true }
+typst = { workspace = true }
+typst-eval = { workspace = true }
+typst-layout = { workspace = true }
+typst-assets = { workspace = true, optional = true }
+chrono = { workspace = true }
+ecow = { workspace = true }
+fontdb = { workspace = true }
+tracing = { workspace = true }
+
+# Typst packages are downloaded and unpacked into a folder, which a
+# browser does not have.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { workspace = true }
+flate2 = { workspace = true }
+tar = { workspace = true }
+
+# The local time comes from JavaScript's `Date` in a browser.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+chrono = { workspace = true, features = ["wasmbind"] }
+
+[features]
+default = ["embed-fonts"]
+embed-fonts = ["dep:typst-assets", "typst-assets/fonts"]
+
+[lints]
+workspace = true

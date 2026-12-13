@@ -4,12 +4,13 @@ use asset::TypstAssetPlugin;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use renderer::VelystRendererPlugin;
-use world::VelystWorldPlugin;
+use velyst_world::{TypstPackageDownload, VelystWorldPlugin};
 
 pub use bevy_vello;
 pub use imaging;
 pub use kanva;
 pub use typst;
+pub use velyst_world;
 
 pub mod prelude {
     pub use crate::VelystSet;
@@ -23,20 +24,17 @@ pub mod prelude {
         UiScene, VelystFrame, VelystKanva, WorldScene,
     };
     pub use crate::typst_func;
-    pub use crate::world::VelystWorld;
-    pub use crate::world::files::VelystFiles;
-    pub use crate::world::fonts::TypstFonts;
     pub use typst::foundations::Content;
     pub use typst::foundations::NativeElement;
     pub use typst::layout::Abs;
     pub use typst::visualize as viz;
+    pub use velyst_world::{TypstFonts, VelystFiles, VelystWorld};
 }
 
 pub mod asset;
 pub mod ext;
 pub mod func;
 pub mod renderer;
-pub mod world;
 
 /// Plugin for loading and rendering [Typst][typst] content.
 pub struct VelystPlugin;
@@ -55,11 +53,33 @@ impl Plugin for VelystPlugin {
                 .chain(),
         );
 
+        let assets =
+            asset_base().join(AssetPlugin::default().file_path);
         app.add_plugins((
             TypstAssetPlugin,
-            VelystWorldPlugin,
+            VelystWorldPlugin {
+                packages: TypstPackageDownload {
+                    enabled: cfg!(debug_assertions),
+                    cache_dir: assets.join("typst_packages"),
+                },
+                root: assets,
+            },
             VelystRendererPlugin,
         ));
+    }
+}
+
+/// The folder Bevy's assets are read from: next to the executable (or
+/// the crate, under Cargo). A browser has no such folder, so its
+/// paths stay relative.
+fn asset_base() -> std::path::PathBuf {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        bevy::asset::io::file::FileAssetReader::get_base_path()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        std::path::PathBuf::new()
     }
 }
 

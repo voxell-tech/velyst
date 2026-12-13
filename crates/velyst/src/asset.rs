@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use typst::foundations::Module;
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath};
 
-use crate::world::VelystWorld;
+use velyst_world::VelystWorld;
 
 pub struct TypstAssetPlugin;
 
@@ -53,9 +53,7 @@ fn eval_source(
         return;
     }
 
-    for slot in world.file_slots.lock().unwrap().values_mut() {
-        slot.reset()
-    }
+    world.file_slots.reset();
     for id in changed {
         let Some(source) = sources.get(id) else {
             continue;
@@ -153,11 +151,11 @@ mod tests {
 
     use bevy::ecs::system::RunSystemOnce;
     use typst::layout::{Abs, Axes, Frame, FrameItem, Region, Size};
+    use velyst_world::{
+        TypstRoot, VelystFiles, VelystWorld, VelystWorldPlugin,
+    };
 
     use crate::func::{TypstFuncAppExt, VelystContent, VelystFunc};
-    use crate::world::VelystWorld;
-    use crate::world::files::VelystFiles;
-    use crate::world::{TypstRoot, VelystWorldPlugin};
 
     crate::typst_func!("main", struct MainFunc {});
 
@@ -167,7 +165,7 @@ mod tests {
         app.add_plugins((
             MinimalPlugins,
             AssetPlugin::default(),
-            VelystWorldPlugin,
+            VelystWorldPlugin::default(),
             TypstAssetPlugin,
         ))
         .register_typst_func::<MainFunc>();
@@ -246,7 +244,7 @@ mod tests {
         app.add_plugins((
             MinimalPlugins,
             AssetPlugin::default(),
-            VelystWorldPlugin,
+            VelystWorldPlugin::default(),
             TypstAssetPlugin,
         ));
         let main = Source::new(
