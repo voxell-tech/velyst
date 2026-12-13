@@ -4,7 +4,7 @@ use asset::TypstAssetPlugin;
 use bevy::prelude::*;
 use bevy::ui::UiSystems;
 use renderer::VelystRendererPlugin;
-use velyst_world::{TypstPackageDownload, VelystWorldPlugin};
+use velyst_world::{TypstPackages, VelystWorldPlugin};
 
 pub use bevy_vello;
 pub use imaging;
@@ -58,9 +58,10 @@ impl Plugin for VelystPlugin {
         app.add_plugins((
             TypstAssetPlugin,
             VelystWorldPlugin {
-                packages: TypstPackageDownload {
-                    enabled: cfg!(debug_assertions),
-                    cache_dir: assets.join("typst_packages"),
+                packages: TypstPackages {
+                    bundled: Vec::new(),
+                    cache: Some(assets.join("typst_packages")),
+                    download: cfg!(debug_assertions),
                 },
                 root: assets,
             },
