@@ -2,15 +2,15 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use bevy::prelude::*;
+use bevy_ecs::resource::Resource;
 use typst::foundations::Bytes;
 
 /// The files Typst reads: those handed over with
 /// [`VelystFiles::insert`], then the filesystem.
 ///
 /// Paths are the ones Typst's files resolve to: under
-/// [`TypstRoot`](super::TypstRoot) for a project's files, and under
-/// [`TypstPackageDownload::cache_dir`](super::TypstPackageDownload)
+/// [`TypstRoot`](crate::TypstRoot) for a project's files, and under
+/// [`TypstPackageDownload::cache_dir`](crate::TypstPackageDownload)
 /// for a package, which then counts as cached.
 #[derive(Resource, Default, Clone)]
 pub struct VelystFiles {

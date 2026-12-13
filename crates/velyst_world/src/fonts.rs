@@ -2,8 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use bevy::prelude::*;
-use bevy_vello::vello_svg::usvg::fontdb::{Database, Source};
+use bevy_ecs::resource::Resource;
+use fontdb::{Database, Source};
 use typst::foundations::Bytes;
 use typst::text::{Font, FontBook, FontInfo};
 use typst::utils::LazyHash;

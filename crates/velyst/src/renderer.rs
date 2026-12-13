@@ -17,7 +17,7 @@ use vello::peniko::kurbo::{Affine, Rect};
 
 use crate::VelystSet;
 use crate::func::VelystContent;
-use crate::world::VelystWorld;
+use velyst_world::VelystWorld;
 
 pub struct VelystRendererPlugin;
 

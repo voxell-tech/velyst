@@ -13,12 +13,16 @@ readme = "README.md"
 [workspace.dependencies]
 velyst = { path = "crates/velyst", version = "0.1.0" }
 typst_imaging = { path = "crates/typst_imaging", version = "0.1.0" }
+velyst_world = { path = "crates/velyst_world", version = "0.1.0", default-features = false }
 kanva = { path = "crates/kanva", version = "0.1.0" }
 kanva_svg = { path = "crates/kanva_svg", version = "0.1.0" }
 kanva_typst = { path = "crates/kanva_typst", version = "0.1.0" }
 
 # Bevy dependencies
 bevy = { version = "0.20", default-features = false }
+# Resources and system params without the rest of Bevy, for velyst_world.
+bevy_ecs = { version = "0.20", default-features = false, features = ["std"] }
+bevy_derive = "0.20"
 bevy_vello = "0.15"
 # Imaging dependencies
 imaging = { version = "0.0.2", default-features = false }
@@ -43,6 +47,9 @@ flate2 = "1"
 tar = "0.4"
 hashbrown = "0.17"
 ecow = { version = "0.2", features = ["serde"] }
+# The version Typst uses, so velyst_world brings no second fontdb.
+fontdb = { version = "0.23", default-features = false, features = ["std", "fs", "memmap", "fontconfig"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 smallvec = "1"
 paste = "1"
 

@@ -10,6 +10,7 @@ pub use bevy_vello;
 pub use imaging;
 pub use kanva;
 pub use typst;
+pub use velyst_world;
 
 pub mod prelude {
     pub use crate::VelystSet;
@@ -23,13 +24,11 @@ pub mod prelude {
         UiScene, VelystFrame, VelystKanva, WorldScene,
     };
     pub use crate::typst_func;
-    pub use crate::world::VelystWorld;
-    pub use crate::world::files::VelystFiles;
-    pub use crate::world::fonts::TypstFonts;
     pub use typst::foundations::Content;
     pub use typst::foundations::NativeElement;
     pub use typst::layout::Abs;
     pub use typst::visualize as viz;
+    pub use velyst_world::{TypstFonts, VelystFiles, VelystWorld};
 }
 
 pub mod asset;

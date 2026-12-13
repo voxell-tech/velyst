@@ -3039,7 +3039,9 @@ version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "457e789b3d1202543297a350643cf459f836cade38934e7a4cf6a39e7cde2905"
 dependencies = [
+ "fontconfig-parser",
  "log",
+ "memmap2",
  "slotmap",
  "tinyvec",
  "ttf-parser",
@@ -7651,22 +7653,15 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_vello",
- "chrono",
- "ecow",
- "flate2",
  "imaging",
  "imaging_vello",
  "kanva",
  "kanva_typst",
  "paste",
  "smallvec",
- "tar",
  "typst",
- "typst-assets",
- "typst-eval",
- "typst-layout",
  "typst_imaging",
- "ureq",
+ "velyst_world",
 ]
 
 [[package]]
@@ -7676,6 +7671,25 @@ dependencies = [
  "bevy",
  "bevy_vello",
  "velyst",
+]
+
+[[package]]
+name = "velyst_world"
+version = "0.1.0"
+dependencies = [
+ "bevy_derive",
+ "bevy_ecs",
+ "chrono",
+ "ecow",
+ "flate2",
+ "fontdb 0.23.0",
+ "tar",
+ "tracing",
+ "typst",
+ "typst-assets",
+ "typst-eval",
+ "typst-layout",
+ "ureq",
 ]
 
 [[package]]
