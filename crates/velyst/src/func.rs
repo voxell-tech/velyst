@@ -3,7 +3,9 @@ use bevy::prelude::*;
 use typst::foundations::{Content, IntoValue, NativeElement, Value};
 
 use crate::VelystSet;
-use crate::asset::{VelystModules, VelystSource};
+use crate::asset::{
+    VelystModules, VelystSource, VelystSourceEvaluated,
+};
 use crate::ext::{FuncCall, ScopeExt};
 use crate::renderer::VelystFrame;
 
@@ -53,6 +55,7 @@ fn compile_velyst_func<F: TypstFunc>(
     )>,
     modules: Res<VelystModules>,
     mut asset_events: MessageReader<AssetEvent<VelystSource>>,
+    mut evaluated: MessageReader<VelystSourceEvaluated>,
 ) {
     let changed_assets: smallvec::SmallVec<
         [AssetId<VelystSource>; 4],
@@ -63,6 +66,7 @@ fn compile_velyst_func<F: TypstFunc>(
             | AssetEvent::Modified { id } => Some(*id),
             _ => None,
         })
+        .chain(evaluated.read().map(|VelystSourceEvaluated(id)| *id))
         .collect();
 
     for (func, mut content, viz, ready) in q_funcs.iter_mut() {

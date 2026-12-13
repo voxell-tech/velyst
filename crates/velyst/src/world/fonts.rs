@@ -96,19 +96,27 @@ impl TypstFonts {
         self.add_embedded();
     }
 
+    /// Adds the fonts in a font file's or a collection's bytes, and
+    /// returns how many there were.
+    pub fn add_bytes(&mut self, data: Bytes) -> usize {
+        let mut added = 0;
+        for (i, font) in Font::iter(data).enumerate() {
+            self.book.push(font.info().clone());
+            self.fonts.push(FontSlot {
+                path: PathBuf::new(),
+                index: i as u32,
+                font: OnceLock::from(Some(font)),
+            });
+            added += 1;
+        }
+        added
+    }
+
     /// Add fonts that are embedded in the binary.
     #[cfg(feature = "embed-fonts")]
     fn add_embedded(&mut self) {
         for data in typst_assets::fonts() {
-            let buffer = Bytes::new(data);
-            for (i, font) in Font::iter(buffer).enumerate() {
-                self.book.push(font.info().clone());
-                self.fonts.push(FontSlot {
-                    path: PathBuf::new(),
-                    index: i as u32,
-                    font: OnceLock::from(Some(font)),
-                });
-            }
+            self.add_bytes(Bytes::new(data));
         }
     }
 }

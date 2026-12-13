@@ -24,6 +24,8 @@ pub mod prelude {
     };
     pub use crate::typst_func;
     pub use crate::world::VelystWorld;
+    pub use crate::world::files::VelystFiles;
+    pub use crate::world::fonts::TypstFonts;
     pub use typst::foundations::Content;
     pub use typst::foundations::NativeElement;
     pub use typst::layout::Abs;

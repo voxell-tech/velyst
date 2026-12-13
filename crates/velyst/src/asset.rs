@@ -17,6 +17,7 @@ impl Plugin for TypstAssetPlugin {
         app.init_asset::<VelystSource>()
             .init_asset_loader::<VelystSourceLoader>()
             .init_resource::<VelystModules>()
+            .add_message::<VelystSourceEvaluated>()
             .add_systems(PreUpdate, eval_source);
     }
 }
@@ -26,30 +27,15 @@ fn eval_source(
     mut evr_asset_event: MessageReader<AssetEvent<VelystSource>>,
     mut modules: ResMut<VelystModules>,
     sources: Res<Assets<VelystSource>>,
+    mut evaluated: MessageWriter<VelystSourceEvaluated>,
 ) {
-    let mut reset = false;
-
+    let mut changed = Vec::new();
     for asset_event in evr_asset_event.read() {
         match asset_event {
             AssetEvent::Added { id }
             | AssetEvent::Modified { id } => {
-                let Some(source) = sources.get(*id) else {
-                    continue;
-                };
-
-                // Reset the file slots if this is the first
-                // compilation in this frame.
-                if !reset {
-                    let mut file_slots =
-                        world.file_slots.lock().unwrap();
-                    for slot in file_slots.values_mut() {
-                        slot.reset()
-                    }
-                    reset = true;
-                }
-
-                if let Some(module) = world.eval_source(&source.0) {
-                    modules.insert(*id, module);
+                if !changed.contains(id) {
+                    changed.push(*id);
                 }
             }
             AssetEvent::Removed { id }
@@ -59,7 +45,31 @@ fn eval_source(
             AssetEvent::LoadedWithDependencies { .. } => {}
         }
     }
+    // Any loaded source may import a file handed over or taken back.
+    if world.files.is_changed() {
+        changed = sources.ids().collect();
+    }
+    if changed.is_empty() {
+        return;
+    }
+
+    for slot in world.file_slots.lock().unwrap().values_mut() {
+        slot.reset()
+    }
+    for id in changed {
+        let Some(source) = sources.get(id) else {
+            continue;
+        };
+        if let Some(module) = world.eval_source(&source.0) {
+            modules.insert(id, module);
+            evaluated.write(VelystSourceEvaluated(id));
+        }
+    }
 }
+
+/// A [`VelystSource`] evaluated into a new module.
+#[derive(Message, Debug, Clone, Copy)]
+pub struct VelystSourceEvaluated(pub AssetId<VelystSource>);
 
 #[derive(Resource, Default, Deref, DerefMut)]
 pub struct VelystModules(HashMap<AssetId<VelystSource>, Module>);
@@ -138,7 +148,138 @@ fn typst_path(path: &Path) -> io::Result<String> {
 mod tests {
     use std::path::Path;
 
-    use super::typst_path;
+    use super::*;
+    use typst::foundations::Bytes;
+
+    use bevy::ecs::system::RunSystemOnce;
+    use typst::layout::{Abs, Axes, Frame, FrameItem, Region, Size};
+
+    use crate::func::{TypstFuncAppExt, VelystContent, VelystFunc};
+    use crate::world::VelystWorld;
+    use crate::world::files::VelystFiles;
+    use crate::world::{TypstRoot, VelystWorldPlugin};
+
+    crate::typst_func!("main", struct MainFunc {});
+
+    #[test]
+    fn a_function_shows_what_a_changed_import_gives() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            VelystWorldPlugin,
+            TypstAssetPlugin,
+        ))
+        .register_typst_func::<MainFunc>();
+        let root = app.world().resource::<TypstRoot>().to_path_buf();
+        let hand_over = |app: &mut App, label: &str| {
+            app.world_mut().resource_mut::<VelystFiles>().insert(
+                root.join("lib.typ"),
+                Bytes::new(
+                    format!("#let label = [{label}]").into_bytes(),
+                ),
+            );
+        };
+        hand_over(&mut app, "old");
+        let main = Source::new(
+            FileId::new(RootedPath::new(
+                typst::syntax::VirtualRoot::Project,
+                VirtualPath::new("main.typ").unwrap(),
+            )),
+            "#import \"lib.typ\": label\n#let main() = label".into(),
+        );
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<VelystSource>>()
+            .add(VelystSource(main));
+        let shown = app
+            .world_mut()
+            .spawn((
+                VelystFunc::new(handle, MainFunc {}),
+                Visibility::default(),
+            ))
+            .id();
+        let shown_text = |app: &mut App| {
+            let content = app
+                .world()
+                .get::<VelystContent>(shown)
+                .unwrap()
+                .0
+                .clone();
+            app.world_mut()
+                .run_system_once(move |world: VelystWorld| {
+                    let region = Region::new(
+                        Size::splat(Abs::pt(200.0)),
+                        Axes::splat(false),
+                    );
+                    text_of(
+                        &world
+                            .layout_frame(&content, region)
+                            .unwrap(),
+                    )
+                })
+                .unwrap()
+        };
+        app.update();
+        app.update();
+        assert_eq!(shown_text(&mut app), "old");
+
+        hand_over(&mut app, "new");
+        app.update();
+        assert_eq!(shown_text(&mut app), "new");
+    }
+
+    fn text_of(frame: &Frame) -> String {
+        frame
+            .items()
+            .map(|(_, item)| match item {
+                FrameItem::Text(text) => text.text.to_string(),
+                FrameItem::Group(group) => text_of(&group.frame),
+                _ => String::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_source_is_evaluated_again_once_its_import_is_handed_over() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            VelystWorldPlugin,
+            TypstAssetPlugin,
+        ));
+        let main = Source::new(
+            FileId::new(RootedPath::new(
+                typst::syntax::VirtualRoot::Project,
+                VirtualPath::new("main.typ").unwrap(),
+            )),
+            r#"#import "lib.typ": answer"#.into(),
+        );
+        // Held, so the source stays loaded.
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<VelystSource>>()
+            .add(VelystSource(main));
+        let id = handle.id();
+        app.update();
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<VelystModules>()
+                .contains_key(&id),
+            "lib.typ isn't there yet"
+        );
+
+        let root = app.world().resource::<TypstRoot>().to_path_buf();
+        app.world_mut().resource_mut::<VelystFiles>().insert(
+            root.join("lib.typ"),
+            Bytes::new(b"#let answer = 42"),
+        );
+        app.update();
+        let modules = app.world().resource::<VelystModules>();
+        assert!(modules[&id].scope().get("answer").is_some());
+    }
 
     #[test]
     fn forward_slashes_are_kept() {
