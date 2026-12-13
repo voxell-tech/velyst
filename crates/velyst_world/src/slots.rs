@@ -40,6 +40,16 @@ impl TypstFileSlots {
         }
     }
 
+    /// Keeps `source`, evaluated, to locate the diagnostics of later
+    /// compiles in. Its file is still read as the file.
+    pub(crate) fn keep_evaluated(&self, source: Source) {
+        self.with(source.id(), |slot| slot.evaluated = Some(source));
+    }
+
+    pub(crate) fn evaluated(&self, id: FileId) -> Option<Source> {
+        self.with(id, |slot| slot.evaluated.clone())
+    }
+
     pub(crate) fn with<T>(
         &self,
         id: FileId,
@@ -61,6 +71,8 @@ pub(crate) struct FileSlot {
     source: SlotCell<Source>,
     /// The lazily loaded raw byte buffer.
     file: SlotCell<Bytes>,
+    /// The source last evaluated for this file.
+    evaluated: Option<Source>,
 }
 
 impl FileSlot {
@@ -70,6 +82,7 @@ impl FileSlot {
             id,
             source: SlotCell::new(),
             file: SlotCell::new(),
+            evaluated: None,
         }
     }
 
