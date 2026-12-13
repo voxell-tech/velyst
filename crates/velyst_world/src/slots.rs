@@ -153,12 +153,17 @@ impl<T: Clone> SlotCell<T> {
     }
 
     /// Keeps what `make` makes from `read`, or what was made before
-    /// when the file is unchanged.
+    /// when the file is unchanged. Another thread may have read the
+    /// file meanwhile; what it kept stands, so every compile until
+    /// the next reset sees the file as it was first read.
     fn keep(
         &mut self,
         read: FileResult<Bytes>,
         make: impl FnOnce(Bytes, Option<T>) -> FileResult<T>,
     ) -> FileResult<T> {
+        if let Some(kept) = self.read_now() {
+            return kept;
+        }
         self.read = true;
         let fingerprint = typst::utils::hash128(&read);
         if mem::replace(&mut self.fingerprint, fingerprint)
@@ -221,4 +226,29 @@ fn decode_utf8(buf: &[u8]) -> FileResult<&str> {
     Ok(std::str::from_utf8(
         buf.strip_prefix(b"\xef\xbb\xbf").unwrap_or(buf),
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Keeps `text` as the file's bytes and gives back what `cell`
+    /// holds.
+    fn keep(cell: &mut SlotCell<Bytes>, text: &str) -> Vec<u8> {
+        let read = Ok(Bytes::new(text.as_bytes().to_vec()));
+        cell.keep(read, |data, _| Ok(data)).unwrap().to_vec()
+    }
+
+    #[test]
+    fn the_first_read_since_a_reset_stands() {
+        let mut cell = SlotCell::default();
+
+        // Two threads read the file before either kept it, and it
+        // changed in between.
+        assert_eq!(keep(&mut cell, "old"), b"old");
+        assert_eq!(keep(&mut cell, "new"), b"old");
+
+        cell.reset();
+        assert_eq!(keep(&mut cell, "new"), b"new");
+    }
 }
