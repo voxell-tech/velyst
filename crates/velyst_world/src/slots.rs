@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::mem;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use bevy_ecs::change_detection::Tick;
 use bevy_ecs::resource::Resource;
@@ -15,12 +15,16 @@ use crate::{TypstPackages, VelystFiles};
 /// What has been read for each file. In the first compile after
 /// [`TypstFileSlots::reset`], each file is read again and its source
 /// updated if it changed.
-#[derive(Resource, Default)]
+///
+/// A clone shares what has been read, so compiles on other threads
+/// ([`OwnedTypstWorld`](crate::OwnedTypstWorld)) and the app read
+/// each file once between them.
+#[derive(Resource, Default, Clone)]
 pub struct TypstFileSlots {
     // Typst reads files through `&self`.
-    slots: Mutex<HashMap<FileId, FileSlot>>,
+    slots: Arc<Mutex<HashMap<FileId, FileSlot>>>,
     /// When [`VelystFiles`] had last changed as of the last compile.
-    files_seen: Mutex<Option<Tick>>,
+    files_seen: Arc<Mutex<Option<Tick>>>,
 }
 
 impl TypstFileSlots {

@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use bevy_ecs::resource::Resource;
 use fontdb::{Database, Source};
@@ -9,19 +9,22 @@ use typst::text::{Font, FontBook, FontInfo};
 use typst::utils::LazyHash;
 
 /// Searches for fonts.
+///
+/// A clone shares the fonts loaded, by the app or by compiles on
+/// other threads, until either adds fonts.
 #[derive(Resource, Debug, Clone)]
 pub struct TypstFonts {
     /// Metadata about all discovered fonts.
-    pub book: LazyHash<FontBook>,
+    pub book: Arc<LazyHash<FontBook>>,
     /// Slots that the fonts are loaded into.
-    pub fonts: Vec<FontSlot>,
+    pub fonts: Arc<Vec<FontSlot>>,
 }
 
 impl Default for TypstFonts {
     fn default() -> Self {
         let mut fonts = Self {
-            book: LazyHash::new(FontBook::new()),
-            fonts: Vec::new(),
+            book: Arc::new(LazyHash::new(FontBook::new())),
+            fonts: Arc::new(Vec::new()),
         };
 
         fonts.search(&[]);
@@ -67,6 +70,8 @@ impl TypstFonts {
         // System fonts have second priority.
         db.load_system_fonts();
 
+        let book = Arc::make_mut(&mut self.book);
+        let fonts = Arc::make_mut(&mut self.fonts);
         for face in db.faces() {
             let path = match &face.source {
                 Source::File(path) | Source::SharedFile(path, _) => {
@@ -82,8 +87,8 @@ impl TypstFonts {
                 .expect("database must contain this font");
 
             if let Some(info) = info {
-                self.book.push(info);
-                self.fonts.push(FontSlot {
+                book.push(info);
+                fonts.push(FontSlot {
                     path: path.clone(),
                     index: face.index,
                     font: OnceLock::new(),
@@ -99,10 +104,12 @@ impl TypstFonts {
     /// Adds the fonts in a font file's or a collection's bytes, and
     /// returns how many there were.
     pub fn add_bytes(&mut self, data: Bytes) -> usize {
+        let book = Arc::make_mut(&mut self.book);
+        let fonts = Arc::make_mut(&mut self.fonts);
         let mut added = 0;
         for (i, font) in Font::iter(data).enumerate() {
-            self.book.push(font.info().clone());
-            self.fonts.push(FontSlot {
+            book.push(font.info().clone());
+            fonts.push(FontSlot {
                 path: PathBuf::new(),
                 index: i as u32,
                 font: OnceLock::from(Some(font)),

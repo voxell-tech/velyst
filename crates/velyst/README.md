@@ -69,6 +69,16 @@ typst_func!(
 
 *Associated example [here](./examples/center_box.rs)!*
 
+## Compiling off the frame
+
+Velyst evaluates sources and lays content out on Bevy's async compute
+threads, so a long compile never holds up a frame; what it gives shows
+a frame or more later. To compile in the frame that asks instead:
+
+```rust,ignore
+app.insert_resource(VelystCompile::InFrame);
+```
+
 ## Interactions
 
 Velyst is also compatible with `bevy_ui` interactions.

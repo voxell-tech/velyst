@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bevy_ecs::resource::Resource;
 use typst::foundations::Bytes;
@@ -12,22 +13,29 @@ use typst::foundations::Bytes;
 /// [`TypstRoot`](crate::TypstRoot) for a project's files, and under
 /// one of [`TypstPackages`](crate::TypstPackages)' folders for a
 /// package, which then counts as bundled or cached.
+///
+/// A clone shares the files until either changes them.
 #[derive(Resource, Default, Clone)]
 pub struct VelystFiles {
-    handed_over: BTreeMap<PathBuf, Bytes>,
+    handed_over: Arc<BTreeMap<PathBuf, Bytes>>,
 }
 
 impl VelystFiles {
     /// Puts `bytes` at `path`, over any file there, one on disk
     /// included.
     pub fn insert(&mut self, path: impl Into<PathBuf>, bytes: Bytes) {
-        self.handed_over.insert(path.into(), bytes);
+        Arc::make_mut(&mut self.handed_over)
+            .insert(path.into(), bytes);
     }
 
     /// Takes back the file handed over at `path`. Returns whether
     /// there was one.
     pub fn remove(&mut self, path: impl AsRef<Path>) -> bool {
-        self.handed_over.remove(path.as_ref()).is_some()
+        let path = path.as_ref();
+        self.handed_over.contains_key(path)
+            && Arc::make_mut(&mut self.handed_over)
+                .remove(path)
+                .is_some()
     }
 
     pub fn read(&self, path: impl AsRef<Path>) -> io::Result<Bytes> {

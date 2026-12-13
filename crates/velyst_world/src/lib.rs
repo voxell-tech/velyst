@@ -2,10 +2,12 @@
 //! packages, the clock, and compiling with diagnostics, on `bevy_ecs`
 //! and `bevy_app` alone. [`VelystWorldPlugin`] puts each piece in the
 //! app as a [`Resource`]; [`VelystWorld`] compiles with them in a
-//! system, and [`TypstWorld`] with the same pieces borrowed from
-//! anywhere, a worker thread's for example.
+//! system, [`TypstWorld`] with the same pieces borrowed from
+//! anywhere, and [`OwnedTypstWorld`] with them taken to another
+//! thread.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bevy_app::{App, Plugin, Update};
 use bevy_derive::{Deref, DerefMut};
@@ -98,13 +100,13 @@ fn follow_the_clock(mut date_time: ResMut<TypstDateTime>) {
 #[derive(Resource, Deref, DerefMut, Debug, Clone)]
 pub struct TypstRoot(pub PathBuf);
 
-/// Typst's standard library.
-#[derive(Resource, Deref, DerefMut)]
-pub struct TypstLibrary(pub LazyHash<Library>);
+/// Typst's standard library, shared with compiles on other threads.
+#[derive(Resource, Deref, DerefMut, Clone)]
+pub struct TypstLibrary(pub Arc<LazyHash<Library>>);
 
 impl Default for TypstLibrary {
     fn default() -> Self {
-        Self(LazyHash::new(Library::default()))
+        Self(Arc::new(LazyHash::new(Library::default())))
     }
 }
 
@@ -147,22 +149,25 @@ impl VelystWorld<'_> {
         }
     }
 
+    /// The world these resources make, to compile with on another
+    /// thread, reading again the files read before [`VelystFiles`]
+    /// last changed.
+    pub fn to_owned_world(&self) -> OwnedTypstWorld {
+        self.file_slots.see_files(self.files.last_changed());
+        OwnedTypstWorld {
+            root: self.root.to_path_buf(),
+            library: self.library.clone(),
+            fonts: self.fonts.clone(),
+            files: self.files.clone(),
+            slots: self.file_slots.clone(),
+            packages: self.packages.clone(),
+            now: self.date_time.0,
+        }
+    }
+
     /// Evaluates `source` into a module, logging its diagnostics.
     pub fn eval_source(&self, source: &Source) -> Option<Module> {
-        let Compiled {
-            output,
-            diagnostics,
-        } = self.typst().eval(source);
-        log(&diagnostics);
-        output
-            .inspect_err(|errors| {
-                tracing::error!(
-                    "Evaluation failed for {:?}!",
-                    source.id()
-                );
-                log(errors);
-            })
-            .ok()
+        self.typst().eval_source(source)
     }
 
     /// Lays `content` out in `region`, logging its diagnostics.
@@ -171,17 +176,35 @@ impl VelystWorld<'_> {
         content: &Content,
         region: Region,
     ) -> Option<Frame> {
-        let Compiled {
-            output,
-            diagnostics,
-        } = self.typst().layout(content, region);
-        log(&diagnostics);
-        output
-            .inspect_err(|errors| {
-                tracing::error!("Layout failed!");
-                log(errors);
-            })
-            .ok()
+        self.typst().layout_frame(content, region)
+    }
+}
+
+/// A Typst world that owns its pieces, to compile with on another
+/// thread. The pieces are shared with the resources it came from, so
+/// a file or font it reads is there for the app's later compiles.
+#[derive(Clone)]
+pub struct OwnedTypstWorld {
+    pub root: PathBuf,
+    pub library: TypstLibrary,
+    pub fonts: TypstFonts,
+    pub files: VelystFiles,
+    pub slots: TypstFileSlots,
+    pub packages: TypstPackages,
+    pub now: DateTime<Local>,
+}
+
+impl OwnedTypstWorld {
+    pub fn as_world(&self) -> TypstWorld<'_> {
+        TypstWorld {
+            root: &self.root,
+            library: &self.library,
+            fonts: &self.fonts,
+            files: &self.files,
+            slots: &self.slots,
+            packages: &self.packages,
+            now: self.now,
+        }
     }
 }
 
@@ -215,6 +238,43 @@ pub struct TypstWorld<'a> {
 }
 
 impl TypstWorld<'_> {
+    /// Evaluates `source` into a module, logging its diagnostics.
+    pub fn eval_source(&self, source: &Source) -> Option<Module> {
+        let Compiled {
+            output,
+            diagnostics,
+        } = self.eval(source);
+        log(&diagnostics);
+        output
+            .inspect_err(|errors| {
+                tracing::error!(
+                    "Evaluation failed for {:?}!",
+                    source.id()
+                );
+                log(errors);
+            })
+            .ok()
+    }
+
+    /// Lays `content` out in `region`, logging its diagnostics.
+    pub fn layout_frame(
+        &self,
+        content: &Content,
+        region: Region,
+    ) -> Option<Frame> {
+        let Compiled {
+            output,
+            diagnostics,
+        } = self.layout(content, region);
+        log(&diagnostics);
+        output
+            .inspect_err(|errors| {
+                tracing::error!("Layout failed!");
+                log(errors);
+            })
+            .ok()
+    }
+
     /// Evaluates `source` into a module. The world keeps `source` to
     /// locate the diagnostics of later compiles in.
     pub fn eval(&self, source: &Source) -> Compiled<Module> {
