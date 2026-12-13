@@ -10,7 +10,7 @@ struct Pieces {
     fonts: TypstFonts,
     files: VelystFiles,
     slots: TypstFileSlots,
-    packages: TypstPackageDownload,
+    packages: TypstPackages,
 }
 
 impl Pieces {
@@ -26,9 +26,10 @@ impl Pieces {
             fonts: TypstFonts::default(),
             files,
             slots: TypstFileSlots::default(),
-            packages: TypstPackageDownload {
-                enabled: false,
-                cache_dir: PathBuf::from("packages"),
+            packages: TypstPackages {
+                bundled: Vec::new(),
+                cache: Some(PathBuf::from("packages")),
+                download: false,
             },
         }
     }
@@ -64,6 +65,60 @@ fn imports_the_answer(world: &TypstWorld) -> bool {
 #[test]
 fn an_import_handed_over_is_evaluated() {
     assert!(imports_the_answer(&Pieces::new().world()));
+}
+
+fn hand_over_package(
+    files: &mut VelystFiles,
+    dir: &Path,
+    greeting: &str,
+) {
+    files.insert(
+        dir.join("typst.toml"),
+        Bytes::new(
+            b"[package]\nname = \"handed\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n",
+        ),
+    );
+    files.insert(
+        dir.join("lib.typ"),
+        Bytes::new(
+            format!("#let greeting = [{greeting}]").into_bytes(),
+        ),
+    );
+}
+
+fn greeting(world: &TypstWorld) -> String {
+    let module = world
+        .eval(&main_typ(
+            r#"#import "@preview/handed:0.1.0": greeting"#,
+        ))
+        .output
+        .expect("the package is imported");
+    module
+        .scope()
+        .get("greeting")
+        .expect("a greeting")
+        .read()
+        .clone()
+        .display()
+        .plain_text()
+        .to_string()
+}
+
+#[test]
+fn a_bundled_package_comes_before_the_cache() {
+    let mut pieces = Pieces::new();
+    pieces.packages.bundled = vec![PathBuf::from("bundled")];
+    for (dir, greeting) in [
+        ("packages/preview/handed/0.1.0", "cached"),
+        ("bundled/preview/handed/0.1.0", "bundled"),
+    ] {
+        hand_over_package(
+            &mut pieces.files,
+            Path::new(dir),
+            greeting,
+        );
+    }
+    assert_eq!(greeting(&pieces.world()), "bundled");
 }
 
 #[test]
@@ -124,9 +179,10 @@ fn a_system_compile_reads_a_file_handed_over_after_the_last_one() {
     world.init_resource::<VelystFiles>();
     world.init_resource::<TypstDateTime>();
     world.init_resource::<TypstFileSlots>();
-    world.insert_resource(TypstPackageDownload {
-        enabled: false,
-        cache_dir: PathBuf::from("packages"),
+    world.insert_resource(TypstPackages {
+        bundled: Vec::new(),
+        cache: Some(PathBuf::from("packages")),
+        download: false,
     });
     let evaluates = |world: &mut bevy_ecs::world::World| {
         world

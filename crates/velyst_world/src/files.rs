@@ -10,8 +10,8 @@ use typst::foundations::Bytes;
 ///
 /// Paths are the ones Typst's files resolve to: under
 /// [`TypstRoot`](crate::TypstRoot) for a project's files, and under
-/// [`TypstPackageDownload::cache_dir`](crate::TypstPackageDownload)
-/// for a package, which then counts as cached.
+/// one of [`TypstPackages`](crate::TypstPackages)' folders for a
+/// package, which then counts as bundled or cached.
 #[derive(Resource, Default, Clone)]
 pub struct VelystFiles {
     handed_over: BTreeMap<PathBuf, Bytes>,

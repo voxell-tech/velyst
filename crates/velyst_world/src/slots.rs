@@ -9,8 +9,8 @@ use typst::diag::{FileError, FileResult};
 use typst::foundations::Bytes;
 use typst::syntax::{FileId, Source, VirtualRoot};
 
-use crate::packages::prepare_package;
-use crate::{TypstPackageDownload, VelystFiles};
+use crate::packages::package_dir;
+use crate::{TypstPackages, VelystFiles};
 
 /// What has been read for each file. In the first compile after
 /// [`TypstFileSlots::reset`], each file is read again and its source
@@ -91,11 +91,11 @@ impl FileSlot {
         &mut self,
         files: &VelystFiles,
         project_root: &Path,
-        download: &TypstPackageDownload,
+        packages: &TypstPackages,
     ) -> FileResult<Source> {
         self.source.get_or_init(
             files,
-            || system_path(files, project_root, self.id, download),
+            || system_path(files, project_root, self.id, packages),
             |data, prev| {
                 let text = decode_utf8(data.as_slice())?;
                 if let Some(mut prev) = prev {
@@ -113,11 +113,11 @@ impl FileSlot {
         &mut self,
         files: &VelystFiles,
         project_root: &Path,
-        download: &TypstPackageDownload,
+        packages: &TypstPackages,
     ) -> FileResult<Bytes> {
         self.file.get_or_init(
             files,
-            || system_path(files, project_root, self.id, download),
+            || system_path(files, project_root, self.id, packages),
             |data, _| Ok(data),
         )
     }
@@ -197,10 +197,10 @@ fn system_path(
     files: &VelystFiles,
     project_root: &Path,
     id: FileId,
-    download: &TypstPackageDownload,
+    packages: &TypstPackages,
 ) -> FileResult<PathBuf> {
     let root = if let VirtualRoot::Package(spec) = id.root() {
-        prepare_package(files, spec, download)?
+        package_dir(files, spec, packages)?
     } else {
         project_root.to_path_buf()
     };

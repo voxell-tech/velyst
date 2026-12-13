@@ -40,7 +40,7 @@ mod tests;
 pub use diagnostic::{Diagnostic, Location};
 pub use files::VelystFiles;
 pub use fonts::{FontSlot, TypstFonts};
-pub use packages::TypstPackageDownload;
+pub use packages::TypstPackages;
 pub use slots::TypstFileSlots;
 
 /// Puts the world's pieces in the app, keeping any already there, and
@@ -48,8 +48,8 @@ pub use slots::TypstFileSlots;
 pub struct VelystWorldPlugin {
     /// The [`TypstRoot`] put in the app.
     pub root: PathBuf,
-    /// The [`TypstPackageDownload`] put in the app.
-    pub packages: TypstPackageDownload,
+    /// The [`TypstPackages`] put in the app.
+    pub packages: TypstPackages,
 }
 
 impl Default for VelystWorldPlugin {
@@ -58,9 +58,10 @@ impl Default for VelystWorldPlugin {
     fn default() -> Self {
         let root = PathBuf::from("assets");
         Self {
-            packages: TypstPackageDownload {
-                enabled: cfg!(debug_assertions),
-                cache_dir: root.join("typst_packages"),
+            packages: TypstPackages {
+                bundled: Vec::new(),
+                cache: Some(root.join("typst_packages")),
+                download: cfg!(debug_assertions),
             },
             root,
         }
@@ -72,7 +73,7 @@ impl Plugin for VelystWorldPlugin {
         if !app.world().contains_resource::<TypstRoot>() {
             app.insert_resource(TypstRoot(self.root.clone()));
         }
-        if !app.world().contains_resource::<TypstPackageDownload>() {
+        if !app.world().contains_resource::<TypstPackages>() {
             app.insert_resource(self.packages.clone());
         }
         app.init_resource::<TypstLibrary>()
@@ -127,7 +128,7 @@ pub struct VelystWorld<'w> {
     pub files: Res<'w, VelystFiles>,
     pub date_time: Res<'w, TypstDateTime>,
     pub file_slots: Res<'w, TypstFileSlots>,
-    pub package_download: Res<'w, TypstPackageDownload>,
+    pub packages: Res<'w, TypstPackages>,
 }
 
 impl VelystWorld<'_> {
@@ -141,7 +142,7 @@ impl VelystWorld<'_> {
             fonts: &self.fonts,
             files: &self.files,
             slots: &self.file_slots,
-            packages: &self.package_download,
+            packages: &self.packages,
             now: self.date_time.0,
         }
     }
@@ -209,7 +210,7 @@ pub struct TypstWorld<'a> {
     pub fonts: &'a TypstFonts,
     pub files: &'a VelystFiles,
     pub slots: &'a TypstFileSlots,
-    pub packages: &'a TypstPackageDownload,
+    pub packages: &'a TypstPackages,
     pub now: DateTime<Local>,
 }
 

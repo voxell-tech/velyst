@@ -9,45 +9,62 @@ use typst::syntax::package::PackageSpec;
 
 use crate::VelystFiles;
 
-/// Whether Typst packages can be downloaded from the internet, and
-/// the folder they are kept in, as `<namespace>/<name>/<version>`.
-#[derive(Resource, Debug, Clone)]
-pub struct TypstPackageDownload {
-    pub enabled: bool,
-    pub cache_dir: PathBuf,
+/// Where Typst packages come from, each kept as
+/// `<namespace>/<name>/<version>`: the folders bundled with the app,
+/// in order, then the cache, which `@preview` packages are downloaded
+/// into from Typst Universe when `download` is on.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct TypstPackages {
+    pub bundled: Vec<PathBuf>,
+    pub cache: Option<PathBuf>,
+    pub download: bool,
 }
 
-/// Returns the local cache directory for a package, downloading it
-/// first if it is not already present and downloading is enabled.
-pub(crate) fn prepare_package(
+/// The folder of the package `spec`, downloaded first when it is in
+/// none of the folders and can be.
+pub(crate) fn package_dir(
     files: &VelystFiles,
     spec: &PackageSpec,
-    download: &TypstPackageDownload,
+    packages: &TypstPackages,
 ) -> FileResult<PathBuf> {
-    let package_dir = download
-        .cache_dir
-        .join(spec.namespace.as_str())
+    let relative = Path::new(spec.namespace.as_str())
         .join(spec.name.as_str())
         .join(spec.version.to_string());
-
-    if files.is_dir(&package_dir) {
-        return Ok(package_dir);
+    let kept = packages
+        .bundled
+        .iter()
+        .chain(&packages.cache)
+        .map(|dir| dir.join(&relative))
+        .find(|dir| files.is_dir(dir));
+    if let Some(dir) = kept {
+        return Ok(dir);
     }
 
-    if !download.enabled {
+    let not_found =
+        || FileError::Package(PackageError::NotFound(spec.clone()));
+    let Some(cache) = &packages.cache else {
+        return Err(not_found());
+    };
+    // Typst Universe serves the `preview` namespace only.
+    if spec.namespace != "preview" {
+        return Err(not_found());
+    }
+    if !packages.download {
         return Err(FileError::Package(PackageError::Other(Some(
             eco_format!(
-                "package downloading is disabled; \
-             enable it via `TypstPackageDownload` or pre-cache {spec} \
-             in \"{}\"",
-                download.cache_dir.display()
+                "{spec} isn't bundled or cached, and downloading is off \
+                 (`TypstPackages::download`)"
             ),
         ))));
     }
-
-    download_package(spec, &package_dir)?;
-    Ok(package_dir)
+    let dir = cache.join(relative);
+    download_package(spec, &dir)?;
+    Ok(dir)
 }
+
+/// The largest package download accepted.
+#[cfg(not(target_arch = "wasm32"))]
+const MOST_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Downloads a package from `packages.typst.org` and extracts it into
 /// `dest`.
@@ -55,7 +72,7 @@ pub(crate) fn prepare_package(
 fn download_package(
     spec: &PackageSpec,
     dest: &Path,
-) -> FileResult<PathBuf> {
+) -> FileResult<()> {
     use std::io::Read;
 
     let url = format!(
@@ -65,11 +82,18 @@ fn download_package(
 
     tracing::info!("Downloading typst package {spec} from {url}");
 
-    let response = ureq::get(&url).call().map_err(|e| {
-        FileError::Package(PackageError::NetworkFailed(Some(
-            eco_format!("{e}"),
-        )))
-    })?;
+    let failed = |e: &dyn std::fmt::Display| {
+        PackageError::NetworkFailed(Some(eco_format!("{e}")))
+    };
+    let response = match ureq::get(&url).call() {
+        Ok(response) => response,
+        Err(ureq::Error::Status(404, _)) => {
+            return Err(FileError::Package(PackageError::NotFound(
+                spec.clone(),
+            )));
+        }
+        Err(e) => return Err(FileError::Package(failed(&e))),
+    };
 
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| {
@@ -80,16 +104,15 @@ fn download_package(
     }
 
     let mut body = Vec::new();
-    response.into_reader().read_to_end(&mut body).map_err(|e| {
-        FileError::Package(PackageError::NetworkFailed(Some(
-            eco_format!("{e}"),
-        )))
-    })?;
+    response
+        .into_reader()
+        .take(MOST_PACKAGE_BYTES)
+        .read_to_end(&mut body)
+        .map_err(|e| FileError::Package(failed(&e)))?;
 
     // Extract into a temp sibling dir and rename into place, so an
     // interrupted extraction never leaves a partial package at `dest`
-    // for `prepare_package`'s existence check to mistake for
-    // complete.
+    // for `package_dir`'s existence check to mistake for complete.
     let tmp_dest = dest.with_file_name(format!(
         ".{}.part",
         dest.file_name().and_then(|n| n.to_str()).unwrap_or("pkg"),
@@ -107,18 +130,15 @@ fn download_package(
         FileError::Package(PackageError::Other(Some(eco_format!(
             "{e}"
         ))))
-    })?;
-
-    Ok(dest.to_path_buf())
+    })
 }
 
-/// A browser has no folder to unpack a package into, so only packages
-/// already in the cache folder are there.
+/// A browser has no folder to unpack a package into.
 #[cfg(target_arch = "wasm32")]
 fn download_package(
     spec: &PackageSpec,
     _dest: &Path,
-) -> FileResult<PathBuf> {
+) -> FileResult<()> {
     Err(FileError::Package(PackageError::NetworkFailed(Some(
         eco_format!("{spec} can't be downloaded in a browser"),
     ))))
