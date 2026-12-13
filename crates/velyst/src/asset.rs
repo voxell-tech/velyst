@@ -26,30 +26,15 @@ fn eval_source(
     mut evr_asset_event: MessageReader<AssetEvent<VelystSource>>,
     mut modules: ResMut<VelystModules>,
     sources: Res<Assets<VelystSource>>,
+    mut files_seen: Local<u64>,
 ) {
-    let mut reset = false;
-
+    let mut changed = Vec::new();
     for asset_event in evr_asset_event.read() {
         match asset_event {
             AssetEvent::Added { id }
             | AssetEvent::Modified { id } => {
-                let Some(source) = sources.get(*id) else {
-                    continue;
-                };
-
-                // Reset the file slots if this is the first
-                // compilation in this frame.
-                if !reset {
-                    let mut file_slots =
-                        world.file_slots.lock().unwrap();
-                    for slot in file_slots.values_mut() {
-                        slot.reset()
-                    }
-                    reset = true;
-                }
-
-                if let Some(module) = world.eval_source(&source.0) {
-                    modules.insert(*id, module);
+                if !changed.contains(id) {
+                    changed.push(*id);
                 }
             }
             AssetEvent::Removed { id }
@@ -57,6 +42,29 @@ fn eval_source(
                 modules.remove(id);
             }
             AssetEvent::LoadedWithDependencies { .. } => {}
+        }
+    }
+    // A file handed over or taken back can change what any loaded
+    // source imports, so then every one is evaluated again.
+    let files_changed = *files_seen != world.files.changes();
+    *files_seen = world.files.changes();
+    if files_changed {
+        changed = sources.ids().collect();
+    }
+    if changed.is_empty() {
+        return;
+    }
+
+    // What was read for the last compilation may be out of date.
+    for slot in world.file_slots.lock().unwrap().values_mut() {
+        slot.reset()
+    }
+    for id in changed {
+        let Some(source) = sources.get(id) else {
+            continue;
+        };
+        if let Some(module) = world.eval_source(&source.0) {
+            modules.insert(id, module);
         }
     }
 }
@@ -138,7 +146,50 @@ fn typst_path(path: &Path) -> io::Result<String> {
 mod tests {
     use std::path::Path;
 
-    use super::typst_path;
+    use super::*;
+    use crate::world::files::VelystFiles;
+    use crate::world::{TypstRoot, VelystWorldPlugin};
+
+    #[test]
+    fn a_source_is_evaluated_again_once_its_import_is_handed_over() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            VelystWorldPlugin,
+            TypstAssetPlugin,
+        ));
+        let main = Source::new(
+            FileId::new(RootedPath::new(
+                typst::syntax::VirtualRoot::Project,
+                VirtualPath::new("main.typ").unwrap(),
+            )),
+            r#"#import "lib.typ": answer"#.into(),
+        );
+        // Held, so the source stays loaded.
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<VelystSource>>()
+            .add(VelystSource(main));
+        let id = handle.id();
+        app.update();
+        app.update();
+        assert!(
+            !app.world()
+                .resource::<VelystModules>()
+                .contains_key(&id),
+            "lib.typ isn't there yet"
+        );
+
+        let root = app.world().resource::<TypstRoot>().to_path_buf();
+        app.world().resource::<VelystFiles>().insert(
+            root.join("lib.typ"),
+            b"#let answer = 42".to_vec(),
+        );
+        app.update();
+        let modules = app.world().resource::<VelystModules>();
+        assert!(modules[&id].scope().get("answer").is_some());
+    }
 
     #[test]
     fn forward_slashes_are_kept() {

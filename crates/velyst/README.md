@@ -90,13 +90,14 @@ use velyst::typst::foundations::Bytes;
 use velyst::world::TypstRoot;
 
 fn hand_over(files: Res<VelystFiles>, mut fonts: ResMut<TypstFonts>, root: Res<TypstRoot>) {
-    files.insert(root.join("typst/lib.typ"), include_bytes!("lib.typ").to_vec());
-    fonts.add_bytes(Bytes::new(include_bytes!("Inter.ttf").to_vec()));
+    files.insert(root.join("typst/lib.typ"), include_bytes!("lib.typ").as_slice());
+    fonts.add_bytes(Bytes::new(include_bytes!("Inter.ttf")));
 }
 ```
 
 A package handed over under the package cache folder
 (`TypstPackageDownload::cache_dir`) imports as if it had been downloaded.
+Handing over or taking back a file evaluates the loaded sources again.
 
 ## Join the community!
 

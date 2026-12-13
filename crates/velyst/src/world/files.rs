@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use bevy::prelude::*;
@@ -17,10 +18,15 @@ use bevy::prelude::*;
 /// ([`TypstPackageDownload`](super::TypstPackageDownload)) for
 /// packages, so a package handed over there counts as cached.
 ///
+/// A file handed over or taken back is seen by the next compile:
+/// loaded sources are evaluated again, as when one of them changes.
+///
 /// Clones share the same files.
 #[derive(Resource, Default, Clone)]
 pub struct VelystFiles {
     memory: Arc<RwLock<BTreeMap<PathBuf, Arc<[u8]>>>>,
+    /// Goes up whenever a file is handed over or taken back.
+    changes: Arc<AtomicU64>,
 }
 
 impl VelystFiles {
@@ -35,16 +41,36 @@ impl VelystFiles {
             .write()
             .unwrap()
             .insert(path.into(), bytes.into());
+        self.changes.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Takes back the file handed over at `path`. Returns whether
     /// there was one.
-    pub fn remove(&self, path: &Path) -> bool {
-        self.memory.write().unwrap().remove(path).is_some()
+    pub fn remove(&self, path: impl AsRef<Path>) -> bool {
+        let removed = self
+            .memory
+            .write()
+            .unwrap()
+            .remove(path.as_ref())
+            .is_some();
+        if removed {
+            self.changes.fetch_add(1, Ordering::Relaxed);
+        }
+        removed
+    }
+
+    /// How many times a file has been handed over or taken back: when
+    /// it moves, what Typst read may be out of date.
+    pub fn changes(&self) -> u64 {
+        self.changes.load(Ordering::Relaxed)
     }
 
     /// The bytes of the file at `path`.
-    pub fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+    pub fn read(
+        &self,
+        path: impl AsRef<Path>,
+    ) -> io::Result<Vec<u8>> {
+        let path = path.as_ref();
         if let Some(bytes) = self.memory.read().unwrap().get(path) {
             return Ok(bytes.to_vec());
         }
@@ -65,17 +91,19 @@ impl VelystFiles {
     }
 
     /// Whether `path` is a folder: one that holds handed-over files,
-    /// or one on disk.
-    pub fn is_dir(&self, path: &Path) -> bool {
-        let holds_files = self
-            .memory
-            .read()
-            .unwrap()
-            .range(path.to_path_buf()..)
-            .next()
-            .is_some_and(|(file, _)| {
-                file != path && file.starts_with(path)
-            });
+    /// or one on disk. A file handed over at `path` makes it a file.
+    pub fn is_dir(&self, path: impl AsRef<Path>) -> bool {
+        let path = path.as_ref();
+        // Paths order by component, so whatever is inside `path`
+        // comes straight after it.
+        let holds_files = {
+            let memory = self.memory.read().unwrap();
+            match memory.range(path.to_path_buf()..).next() {
+                Some((file, _)) if file == path => return false,
+                Some((file, _)) => file.starts_with(path),
+                None => false,
+            }
+        };
         #[cfg(not(target_arch = "wasm32"))]
         let holds_files = holds_files || path.is_dir();
         holds_files
@@ -135,6 +163,28 @@ mod tests {
         assert!(files.remove(&manifest));
         assert_eq!(files.read(&manifest).unwrap(), on_disk);
         assert!(!files.remove(&manifest));
+    }
+
+    #[test]
+    fn a_file_handed_over_where_a_folder_is_on_disk_is_a_file() {
+        let files = VelystFiles::default();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        assert!(files.is_dir(&src));
+        files.insert(src.clone(), b"a file".to_vec());
+        assert!(!files.is_dir(&src));
+        assert_eq!(files.read(&src).unwrap(), b"a file");
+    }
+
+    #[test]
+    fn handing_over_and_taking_back_are_changes() {
+        let files = VelystFiles::default();
+        assert_eq!(files.changes(), 0);
+        files.insert("a.typ", b"a".to_vec());
+        assert_eq!(files.changes(), 1);
+        assert!(!files.remove("b.typ"));
+        assert_eq!(files.changes(), 1, "nothing was taken back");
+        assert!(files.remove("a.typ"));
+        assert_eq!(files.changes(), 2);
     }
 
     #[test]
