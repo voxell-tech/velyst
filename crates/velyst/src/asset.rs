@@ -1,14 +1,19 @@
 use std::io;
+use std::mem;
 use std::path::{Component, Path};
 
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, AsyncReadExt, LoadContext};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use bevy::tasks::futures::check_ready;
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use typst::foundations::Module;
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath};
 
 use velyst_world::VelystWorld;
+
+use crate::VelystCompile;
 
 pub struct TypstAssetPlugin;
 
@@ -17,25 +22,39 @@ impl Plugin for TypstAssetPlugin {
         app.init_asset::<VelystSource>()
             .init_asset_loader::<VelystSourceLoader>()
             .init_resource::<VelystModules>()
+            .init_resource::<VelystCompile>()
+            .init_resource::<Evaluating>()
             .add_message::<VelystSourceEvaluated>()
             .add_systems(PreUpdate, eval_source);
     }
 }
 
+/// Sources pending evaluation, and the batch being evaluated
+/// asynchronously. Only one batch runs at a time, so a source's
+/// modules are applied in the order its changes occurred.
+#[derive(Resource, Default)]
+struct Evaluating {
+    next: Vec<AssetId<VelystSource>>,
+    running: Option<(Vec<AssetId<VelystSource>>, EvalTask)>,
+}
+
+type EvalTask = Task<Vec<(AssetId<VelystSource>, Option<Module>)>>;
+
 fn eval_source(
     world: VelystWorld,
+    compile: Res<VelystCompile>,
+    mut evaluating: ResMut<Evaluating>,
     mut evr_asset_event: MessageReader<AssetEvent<VelystSource>>,
     mut modules: ResMut<VelystModules>,
     sources: Res<Assets<VelystSource>>,
     mut evaluated: MessageWriter<VelystSourceEvaluated>,
 ) {
-    let mut changed = Vec::new();
     for asset_event in evr_asset_event.read() {
         match asset_event {
             AssetEvent::Added { id }
             | AssetEvent::Modified { id } => {
-                if !changed.contains(id) {
-                    changed.push(*id);
+                if !evaluating.next.contains(id) {
+                    evaluating.next.push(*id);
                 }
             }
             AssetEvent::Removed { id }
@@ -45,22 +64,71 @@ fn eval_source(
             AssetEvent::LoadedWithDependencies { .. } => {}
         }
     }
-    // Any loaded source may import a file handed over or taken back.
+    // Any loaded source may import a file that was inserted or
+    // removed.
     if world.files.is_changed() {
-        changed = sources.ids().collect();
+        evaluating.next = sources.ids().collect();
     }
-    if changed.is_empty() {
+
+    let mut keep = |id, module: Option<Module>| {
+        // Skip sources removed while they were being evaluated.
+        if let Some(module) = module
+            && sources.contains(id)
+        {
+            modules.insert(id, module);
+            evaluated.write(VelystSourceEvaluated(id));
+        }
+    };
+    if let Some((ids, task)) = &mut evaluating.running {
+        if let Some(batch) = check_ready(task) {
+            evaluating.running = None;
+            for (id, module) in batch {
+                keep(id, module);
+            }
+        } else if *compile == VelystCompile::Synchronous {
+            // Cancels the batch and evaluates its sources below,
+            // ahead of those queued after it.
+            let mut next = mem::take(ids);
+            evaluating.running = None;
+            for id in mem::take(&mut evaluating.next) {
+                if !next.contains(&id) {
+                    next.push(id);
+                }
+            }
+            evaluating.next = next;
+        } else {
+            return;
+        }
+    }
+    if evaluating.next.is_empty() {
         return;
     }
 
+    let batch = mem::take(&mut evaluating.next)
+        .into_iter()
+        .filter_map(|id| Some((id, sources.get(id)?.0.clone())))
+        .collect::<Vec<_>>();
     world.file_slots.reset();
-    for id in changed {
-        let Some(source) = sources.get(id) else {
-            continue;
-        };
-        if let Some(module) = world.eval_source(&source.0) {
-            modules.insert(id, module);
-            evaluated.write(VelystSourceEvaluated(id));
+    match *compile {
+        VelystCompile::Synchronous => {
+            for (id, source) in batch {
+                keep(id, world.eval_source(&source));
+            }
+        }
+        VelystCompile::Asynchronous => {
+            let ids = batch.iter().map(|(id, _)| *id).collect();
+            let world = world.to_owned_world();
+            let task =
+                AsyncComputeTaskPool::get().spawn(async move {
+                    let world = world.as_world();
+                    batch
+                        .into_iter()
+                        .map(|(id, source)| {
+                            (id, world.eval_source(&source))
+                        })
+                        .collect()
+                });
+            evaluating.running = Some((ids, task));
         }
     }
 }
@@ -72,14 +140,15 @@ pub struct VelystSourceEvaluated(pub AssetId<VelystSource>);
 #[derive(Resource, Default, Deref, DerefMut)]
 pub struct VelystModules(HashMap<AssetId<VelystSource>, Module>);
 
-/// A Typst [`Source`]: a `.typ` file loaded as an asset, or one an
-/// app writes while it runs ([`VelystSource::new`]).
+/// A Typst [`Source`]: a `.typ` file loaded as an asset, or one
+/// created at runtime ([`VelystSource::new`]).
 #[derive(Asset, TypePath, Deref)]
 pub struct VelystSource(pub(super) Source);
 
 impl VelystSource {
-    /// The source `text` at `path` in the project, as a loaded file
-    /// would be: a plain relative path such as `typst/ui.typ`.
+    /// A source with `text` at `path` in the project, identified the
+    /// same way as a loaded file. `path` is a plain relative path
+    /// such as `typst/ui.typ`.
     pub fn new(
         path: impl AsRef<Path>,
         text: impl Into<String>,
@@ -94,9 +163,9 @@ impl VelystSource {
         Ok(Self(Source::new(id, text.into())))
     }
 
-    /// Replaces the text. Changed through
+    /// Replaces the text. When modified through
     /// [`Assets::get_mut`](bevy::asset::Assets::get_mut), the source is
-    /// evaluated again and the functions from it compile again.
+    /// re-evaluated and functions from it are recompiled.
     pub fn set_text(&mut self, text: &str) {
         self.0.replace(text);
     }
@@ -130,11 +199,11 @@ impl AssetLoader for VelystSourceLoader {
 
 /// The Typst path of an asset: its components joined with `/`.
 ///
-/// Splitting by components follows the platform's separators, so a
-/// Windows path such as `typst\ui.typ` (as the file watcher reports
-/// it on hot reload) gives `typst/ui.typ`, the same path as the first
-/// load. Elsewhere a backslash stays part of the name, and Typst
-/// rejects it. The asset source and label are not part of the path.
+/// Components are split on the platform's separators, so a Windows
+/// path such as `typst\ui.typ` (as the file watcher reports it on hot
+/// reload) maps to `typst/ui.typ`, matching the path from the initial
+/// load. On other platforms a backslash is part of the file name, and
+/// Typst rejects it. The asset source and label are excluded.
 fn typst_path(path: &Path) -> io::Result<String> {
     let invalid = |msg: &str| {
         io::Error::new(
@@ -164,12 +233,13 @@ mod tests {
     use typst::foundations::Bytes;
 
     use bevy::ecs::system::RunSystemOnce;
-    use typst::layout::{Abs, Axes, Frame, FrameItem, Region, Size};
+    use typst::layout::{Abs, Axes, Region, Size};
     use velyst_world::{
         TypstRoot, VelystFiles, VelystWorld, VelystWorldPlugin,
     };
 
     use crate::func::{TypstFuncAppExt, VelystContent, VelystFunc};
+    use crate::testing::{text_of, update_until};
 
     crate::typst_func!("main", struct MainFunc {});
 
@@ -211,13 +281,14 @@ mod tests {
                 Visibility::default(),
             ))
             .id();
-        app.update();
-        app.update();
-        assert_eq!(laid_out_text(&mut app, shown), "old");
+        update_until(&mut app, |app| {
+            laid_out_text(app, shown) == "old"
+        });
 
         hand_over(&mut app, "new");
-        app.update();
-        assert_eq!(laid_out_text(&mut app, shown), "new");
+        update_until(&mut app, |app| {
+            laid_out_text(app, shown) == "new"
+        });
     }
 
     #[test]
@@ -247,18 +318,18 @@ mod tests {
                 Visibility::default(),
             ))
             .id();
-        app.update();
-        app.update();
-        assert_eq!(laid_out_text(&mut app, shown), "one");
+        update_until(&mut app, |app| {
+            laid_out_text(app, shown) == "one"
+        });
 
         app.world_mut()
             .resource_mut::<Assets<VelystSource>>()
             .get_mut(&handle)
             .unwrap()
             .set_text("#let main() = [two]");
-        app.update();
-        app.update();
-        assert_eq!(laid_out_text(&mut app, shown), "two");
+        update_until(&mut app, |app| {
+            laid_out_text(app, shown) == "two"
+        });
     }
 
     /// The text of the function on `shown`, laid out.
@@ -280,17 +351,6 @@ mod tests {
                 )
             })
             .unwrap()
-    }
-
-    fn text_of(frame: &Frame) -> String {
-        frame
-            .items()
-            .map(|(_, item)| match item {
-                FrameItem::Text(text) => text.text.to_string(),
-                FrameItem::Group(group) => text_of(&group.frame),
-                _ => String::new(),
-            })
-            .collect()
     }
 
     #[test]
@@ -316,7 +376,10 @@ mod tests {
             .add(VelystSource(main));
         let id = handle.id();
         app.update();
-        app.update();
+        update_until(&mut app, |app| {
+            let evaluating = app.world().resource::<Evaluating>();
+            evaluating.running.is_none() && evaluating.next.is_empty()
+        });
         assert!(
             !app.world()
                 .resource::<VelystModules>()
@@ -329,9 +392,50 @@ mod tests {
             root.join("lib.typ"),
             Bytes::new(b"#let answer = 42"),
         );
+        update_until(&mut app, |app| {
+            app.world()
+                .resource::<VelystModules>()
+                .get(&id)
+                .is_some_and(|module| {
+                    module.scope().get("answer").is_some()
+                })
+        });
+    }
+
+    #[test]
+    fn a_synchronous_update_does_not_wait_for_an_asynchronous_batch()
+    {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            VelystWorldPlugin::default(),
+            TypstAssetPlugin,
+        ));
+        let add = |app: &mut App, path: &str, text: &str| {
+            app.world_mut()
+                .resource_mut::<Assets<VelystSource>>()
+                .add(VelystSource::new(path, text).unwrap())
+        };
+        let slow = add(
+            &mut app,
+            "slow.typ",
+            "#for _ in range(5000000) {}\n#let done = true",
+        );
+        app.update();
+        app.update();
+        assert!(
+            app.world().resource::<Evaluating>().running.is_some(),
+            "evaluating the slow source"
+        );
+
+        app.insert_resource(VelystCompile::Synchronous);
+        let fast = add(&mut app, "fast.typ", "#let answer = 42");
+        app.update();
         app.update();
         let modules = app.world().resource::<VelystModules>();
-        assert!(modules[&id].scope().get("answer").is_some());
+        assert!(modules.contains_key(&fast.id()));
+        assert!(modules.contains_key(&slow.id()));
     }
 
     #[test]

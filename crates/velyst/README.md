@@ -69,6 +69,16 @@ typst_func!(
 
 *Associated example [here](./examples/center_box.rs)!*
 
+## Asynchronous compilation
+
+Velyst evaluates sources and lays out content on Bevy's async compute
+task pool, so a slow compile does not block the frame. Results appear
+one or more frames later. To compile synchronously instead:
+
+```rust,ignore
+app.insert_resource(VelystCompile::Synchronous);
+```
+
 ## Interactions
 
 Velyst is also compatible with `bevy_ui` interactions.

@@ -12,8 +12,9 @@ use crate::TypstWorld;
 pub struct Diagnostic {
     pub severity: Severity,
     pub message: EcoString,
-    /// Where in the project's files it is: where it was raised, or,
-    /// for one raised in a package, the line that called into it.
+    /// Its location in the project's files: where it was raised, or,
+    /// for one raised in a package, the call site in the project
+    /// that led to it.
     pub location: Option<Location>,
     /// Where it was raised, when that is not its location.
     pub raised_in: Option<Location>,
@@ -40,7 +41,7 @@ impl TypstWorld<'_> {
     }
 }
 
-/// `diagnostic`, located in the sources `world` gives.
+/// Locates `diagnostic` in the sources `world` provides.
 pub(crate) fn diagnose(
     world: &dyn World,
     diagnostic: &SourceDiagnostic,
@@ -49,8 +50,8 @@ pub(crate) fn diagnose(
     let in_project = |location: &Location| {
         matches!(location.file.root(), VirtualRoot::Project)
     };
-    // The trace runs from the innermost call outwards, so the first
-    // in the project is the line nearest to where it was raised.
+    // The trace is ordered innermost call first, so the first point
+    // in the project is the call site nearest to where it was raised.
     let location = raised.clone().filter(in_project).or_else(|| {
         diagnostic.trace.iter().find_map(|point| {
             locate(world, point.span.into()).filter(in_project)
@@ -89,7 +90,7 @@ fn locate(world: &dyn World, span: DiagSpan) -> Option<Location> {
     })
 }
 
-/// Written as a compiler writes it:
+/// Formatted like compiler output:
 ///
 /// ```text
 /// error: expected expression

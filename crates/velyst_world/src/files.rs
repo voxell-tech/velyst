@@ -1,38 +1,64 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bevy_ecs::resource::Resource;
 use typst::foundations::Bytes;
 
-/// The files Typst reads: those handed over with
+/// The files Typst reads: files inserted with
 /// [`VelystFiles::insert`], then the filesystem.
 ///
-/// Paths are the ones Typst's files resolve to: under
-/// [`TypstRoot`](crate::TypstRoot) for a project's files, and under
-/// one of [`TypstPackages`](crate::TypstPackages)' folders for a
-/// package, which then counts as bundled or cached.
+/// Paths are those Typst file ids resolve to: under
+/// [`TypstRoot`](crate::TypstRoot) for project files, and under one of
+/// the [`TypstPackages`](crate::TypstPackages) directories for package
+/// files, so an inserted package counts as bundled or cached.
+///
+/// Clones share the inserted files until either is modified (copy on
+/// write).
 #[derive(Resource, Default, Clone)]
 pub struct VelystFiles {
-    handed_over: BTreeMap<PathBuf, Bytes>,
+    inserted: Arc<BTreeMap<PathBuf, Bytes>>,
+    /// Identifies these contents: every insert or removal takes a
+    /// new value, unique across all instances.
+    version: u64,
 }
 
+/// The next [`VelystFiles`] version.
+static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
+
 impl VelystFiles {
-    /// Puts `bytes` at `path`, over any file there, one on disk
-    /// included.
+    /// Inserts `bytes` at `path`, overriding any file there,
+    /// including one on disk.
     pub fn insert(&mut self, path: impl Into<PathBuf>, bytes: Bytes) {
-        self.handed_over.insert(path.into(), bytes);
+        Arc::make_mut(&mut self.inserted).insert(path.into(), bytes);
+        self.version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Takes back the file handed over at `path`. Returns whether
-    /// there was one.
+    /// Removes the file inserted at `path`. Returns whether there was
+    /// one.
     pub fn remove(&mut self, path: impl AsRef<Path>) -> bool {
-        self.handed_over.remove(path.as_ref()).is_some()
+        let path = path.as_ref();
+        if !self.inserted.contains_key(path) {
+            return false;
+        }
+        Arc::make_mut(&mut self.inserted).remove(path);
+        self.version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    /// The version of these contents, which [`TypstFileSlots`]
+    /// tags its cache entries with.
+    ///
+    /// [`TypstFileSlots`]: crate::TypstFileSlots
+    pub(crate) fn version(&self) -> u64 {
+        self.version
     }
 
     pub fn read(&self, path: impl AsRef<Path>) -> io::Result<Bytes> {
         let path = path.as_ref();
-        if let Some(bytes) = self.handed_over.get(path) {
+        if let Some(bytes) = self.inserted.get(path) {
             return Ok(bytes.clone());
         }
         // A browser has no filesystem.
@@ -44,18 +70,18 @@ impl VelystFiles {
         {
             Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("{} was not handed over", path.display()),
+                format!("{} was not inserted", path.display()),
             ))
         }
     }
 
-    /// Whether `path` is a folder: one holding handed-over files, or
-    /// one on disk where no file was handed over.
+    /// Whether `path` is a directory: one containing inserted files,
+    /// or a directory on disk with no file inserted at that path.
     pub fn is_dir(&self, path: impl AsRef<Path>) -> bool {
         let path = path.as_ref();
         // Paths order by component, so whatever is inside `path`
         // comes straight after it.
-        match self.handed_over.range(path.to_path_buf()..).next() {
+        match self.inserted.range(path.to_path_buf()..).next() {
             Some((file, _)) if file == path => false,
             Some((file, _)) if file.starts_with(path) => true,
             _ => Self::is_dir_on_disk(path),

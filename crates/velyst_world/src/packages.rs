@@ -10,10 +10,10 @@ use typst::syntax::package::PackageSpec;
 
 use crate::VelystFiles;
 
-/// Where Typst packages come from, each kept as
-/// `<namespace>/<name>/<version>`: the folders bundled with the app,
-/// in order, then the cache, which `@preview` packages are downloaded
-/// into from Typst Universe when `download` is on.
+/// Where Typst packages are resolved from, each stored as
+/// `<namespace>/<name>/<version>`: the bundled directories, in order,
+/// then the cache. With `download` enabled, missing `@preview`
+/// packages are downloaded from Typst Universe into the cache.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct TypstPackages {
     pub bundled: Vec<PathBuf>,
@@ -21,8 +21,8 @@ pub struct TypstPackages {
     pub download: bool,
 }
 
-/// The folder of the package `spec`, downloaded first when it is in
-/// none of the folders and can be.
+/// The directory of package `spec`, downloading it first if it is in
+/// none of the directories and can be downloaded.
 pub(crate) fn package_dir(
     files: &VelystFiles,
     spec: &PackageSpec,
@@ -59,9 +59,9 @@ pub(crate) fn package_dir(
         ))));
     }
     let dir = cache.join(relative);
-    // One download at a time, so two compiles never unpack the same
-    // package into the same folder; the one that waited finds it
-    // there.
+    // Downloads are serialized so two compiles never extract the same
+    // package into the same directory. A thread that waited finds the
+    // package already extracted.
     let _one_at_a_time =
         DOWNLOADING.lock().unwrap_or_else(PoisonError::into_inner);
     if !files.is_dir(&dir) {
@@ -143,7 +143,7 @@ fn download_package(
     })
 }
 
-/// A browser has no folder to unpack a package into.
+/// Browsers have no filesystem to extract a package into.
 #[cfg(target_arch = "wasm32")]
 fn download_package(
     spec: &PackageSpec,

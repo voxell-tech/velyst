@@ -1,5 +1,7 @@
 use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
+use bevy::tasks::futures::check_ready;
+use bevy::tasks::{AsyncComputeTaskPool, Task};
 use bevy::ui::ContentSize;
 use bevy_vello::prelude::*;
 use imaging::filter::FilterEffectsRef;
@@ -11,22 +13,24 @@ use imaging::{
 use imaging_vello::vello;
 use imaging_vello::{VelloScene, VelloSceneSink};
 use kanva::prelude::*;
+use typst::foundations::Content;
 use typst::layout::{Abs, Axes, Frame, Region, Size};
 use vello::Scene;
 use vello::peniko::kurbo::{Affine, Rect};
 
-use crate::VelystSet;
 use crate::func::VelystContent;
-use velyst_world::VelystWorld;
+use crate::{VelystCompile, VelystSet};
+use velyst_world::{OwnedTypstWorld, VelystWorld};
 
 pub struct VelystRendererPlugin;
 
 impl Plugin for VelystRendererPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<VelystCompile>().add_systems(
             PostUpdate,
             (
                 (
+                    (show_ui_layouts, show_world_layouts),
                     (layout_ui_content, layout_world_content),
                     comemo_evict,
                     build_kanva_scene,
@@ -48,9 +52,11 @@ impl Plugin for VelystRendererPlugin {
 /// Layout [`VelystContent`] into a [`VelystFrame`] in UI coordinates.
 fn layout_ui_content(
     world: VelystWorld,
+    compile: Res<VelystCompile>,
     mut q_contents: Query<
         (
             &VelystContent,
+            &mut LayoutTask,
             &mut VelystFrame,
             &Visibility,
             &Node,
@@ -70,6 +76,7 @@ fn layout_ui_content(
 ) {
     for (
         content,
+        mut task,
         mut scene,
         viz,
         node,
@@ -98,28 +105,71 @@ fn layout_ui_content(
                 Abs::pt((computed_node.size.y / scale_factor) as f64);
         }
 
-        if let Some(frame) = world.layout_frame(
-            &content.0,
-            Region::new(size, Axes::splat(false)),
-        ) {
-            let frame_size = frame.size();
-            let size = Vec2::new(
-                frame_size.x.to_pt() as f32,
-                frame_size.y.to_pt() as f32,
-            ) * scale_factor;
-            *content_size = ContentSize::fixed_size(size);
-            scene.0 = Some(frame);
+        let region = Region::new(size, Axes::splat(false));
+        if let Some(frame) =
+            task.lay_out(&world, *compile, &content.0, region)
+        {
+            show_ui_frame(
+                frame,
+                scale_factor,
+                &mut scene,
+                &mut content_size,
+            );
         }
     }
+}
+
+/// Applies the results of finished UI layout tasks.
+fn show_ui_layouts(
+    world: VelystWorld,
+    mut q_tasks: Query<
+        (
+            &mut LayoutTask,
+            &mut VelystFrame,
+            &mut ContentSize,
+            &ComputedUiRenderTargetInfo,
+        ),
+        With<UiScene>,
+    >,
+) {
+    for (mut task, mut scene, mut content_size, target_info) in
+        q_tasks.iter_mut()
+    {
+        if let Some(frame) = task.finished(&world) {
+            show_ui_frame(
+                frame,
+                target_info.scale_factor(),
+                &mut scene,
+                &mut content_size,
+            );
+        }
+    }
+}
+
+fn show_ui_frame(
+    frame: Frame,
+    scale_factor: f32,
+    scene: &mut VelystFrame,
+    content_size: &mut ContentSize,
+) {
+    let frame_size = frame.size();
+    let size = Vec2::new(
+        frame_size.x.to_pt() as f32,
+        frame_size.y.to_pt() as f32,
+    ) * scale_factor;
+    *content_size = ContentSize::fixed_size(size);
+    scene.0 = Some(frame);
 }
 
 /// Layout [`VelystContent`] into a [`VelystFrame`] in world
 /// coordinates.
 fn layout_world_content(
     world: VelystWorld,
+    compile: Res<VelystCompile>,
     mut q_contents: Query<
         (
             &VelystContent,
+            &mut LayoutTask,
             &mut VelystFrame,
             &WorldScene,
             &Visibility,
@@ -135,7 +185,7 @@ fn layout_world_content(
         ),
     >,
 ) {
-    for (content, mut scene, world_scene, viz, mut aabb) in
+    for (content, mut task, mut scene, world_scene, viz, mut aabb) in
         q_contents.iter_mut()
     {
         if viz == Visibility::Hidden {
@@ -151,33 +201,132 @@ fn layout_world_content(
             size.y = Abs::pt(height);
         }
 
-        if let Some(frame) = world.layout_frame(
-            &content.0,
-            Region::new(size, Axes::splat(false)),
-        ) {
-            let frame_size = frame.size();
-            let width = frame_size.x.to_pt() as f32;
-            let height = frame_size.y.to_pt() as f32;
-            let anchor = world_scene.anchor;
-
-            // Bevy_vello flips Y when rendering world scenes, so the
-            // scene occupies [0, width] × [0, -height] in
-            // local space. Anchor shifts the origin
-            // within that rect (normalized 0..1).
-            let center = Vec3A::new(
-                width * (0.5 - anchor.x),
-                height * (anchor.y - 0.5),
-                0.0,
+        let region = Region::new(size, Axes::splat(false));
+        if let Some(frame) =
+            task.lay_out(&world, *compile, &content.0, region)
+        {
+            show_world_frame(
+                frame,
+                world_scene,
+                &mut scene,
+                &mut aabb,
             );
-            let half_extents =
-                Vec3A::new(width / 2.0, height / 2.0, 0.0);
-            *aabb = Aabb {
-                center,
-                half_extents,
-            };
-            scene.0 = Some(frame);
         }
     }
+}
+
+/// Applies the results of finished world layout tasks.
+fn show_world_layouts(
+    world: VelystWorld,
+    mut q_tasks: Query<(
+        &mut LayoutTask,
+        &mut VelystFrame,
+        &WorldScene,
+        &mut Aabb,
+    )>,
+) {
+    for (mut task, mut scene, world_scene, mut aabb) in
+        q_tasks.iter_mut()
+    {
+        if let Some(frame) = task.finished(&world) {
+            show_world_frame(
+                frame,
+                world_scene,
+                &mut scene,
+                &mut aabb,
+            );
+        }
+    }
+}
+
+fn show_world_frame(
+    frame: Frame,
+    world_scene: &WorldScene,
+    scene: &mut VelystFrame,
+    aabb: &mut Aabb,
+) {
+    let frame_size = frame.size();
+    let width = frame_size.x.to_pt() as f32;
+    let height = frame_size.y.to_pt() as f32;
+    let anchor = world_scene.anchor;
+
+    // Bevy_vello flips Y when rendering world scenes, so the
+    // scene occupies [0, width] × [0, -height] in
+    // local space. Anchor shifts the origin
+    // within that rect (normalized 0..1).
+    let center = Vec3A::new(
+        width * (0.5 - anchor.x),
+        height * (anchor.y - 0.5),
+        0.0,
+    );
+    let half_extents = Vec3A::new(width / 2.0, height / 2.0, 0.0);
+    *aabb = Aabb {
+        center,
+        half_extents,
+    };
+    scene.0 = Some(frame);
+}
+
+/// An entity's in-flight layout task, and the latest layout requested
+/// while it runs, which is spawned when the task completes. Queueing
+/// instead of restarting lets content that changes every frame still
+/// be displayed.
+#[derive(Component, Default)]
+struct LayoutTask {
+    running: Option<Task<Option<Frame>>>,
+    next: Option<(Content, Region)>,
+}
+
+impl LayoutTask {
+    /// Lays out `content` in `region` synchronously and returns the
+    /// frame, or spawns a layout task.
+    fn lay_out(
+        &mut self,
+        world: &VelystWorld,
+        compile: VelystCompile,
+        content: &Content,
+        region: Region,
+    ) -> Option<Frame> {
+        match compile {
+            VelystCompile::Synchronous => {
+                // An in-flight task's result would be stale.
+                *self = Self::default();
+                world.layout_frame(content, region)
+            }
+            VelystCompile::Asynchronous => {
+                if self.running.is_some() {
+                    self.next = Some((content.clone(), region));
+                } else {
+                    self.running = Some(spawn_layout(
+                        world.to_owned_world(),
+                        content.clone(),
+                        region,
+                    ));
+                }
+                None
+            }
+        }
+    }
+
+    /// The frame of a task completed since the last call. Spawns the
+    /// queued layout, if any.
+    fn finished(&mut self, world: &VelystWorld) -> Option<Frame> {
+        let frame = check_ready(self.running.as_mut()?)?;
+        self.running = self.next.take().map(|(content, region)| {
+            spawn_layout(world.to_owned_world(), content, region)
+        });
+        frame
+    }
+}
+
+fn spawn_layout(
+    world: OwnedTypstWorld,
+    content: Content,
+    region: Region,
+) -> Task<Option<Frame>> {
+    AsyncComputeTaskPool::get().spawn(async move {
+        world.as_world().layout_frame(&content, region)
+    })
 }
 
 /// Clear cache regularly to prevent memory build ups.
@@ -414,6 +563,7 @@ impl<S: PaintSink> PaintSink for Unfiltered<S> {
 /// Add [`UiScene`] or [`WorldScene`] to control which coordinate
 /// space this entity renders in.
 #[derive(Component, Default)]
+#[require(LayoutTask)]
 pub struct VelystFrame(pub Option<Frame>);
 
 /// Stores a [`Kanva`] built from the last laid-out Typst frame.
@@ -469,10 +619,97 @@ impl WorldScene {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::VelystPlugin;
+    use crate::asset::VelystSource;
+    use crate::func::{TypstFuncAppExt, VelystFunc};
+    use crate::testing::{text_of, update_until};
     use imaging::Filter;
     use imaging::peniko::Color;
 
-    use super::*;
+    crate::typst_func!(
+        "main",
+        struct CountFunc {},
+        positional_args { count: i64 },
+    );
+
+    /// An app showing `main(count)` from a source that takes a while
+    /// to lay out a count of one.
+    fn counting(compile: VelystCompile) -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            VelystPlugin,
+        ))
+        .insert_resource(compile)
+        .register_typst_func::<CountFunc>();
+        let source = VelystSource::new(
+            "count.typ",
+            "#let main(count) = {
+                if count == 1 { for _ in range(5000000) {} }
+                [#count]
+            }",
+        )
+        .unwrap();
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<VelystSource>>()
+            .add(source);
+        let shown = app
+            .world_mut()
+            .spawn((
+                VelystFunc::new(handle, CountFunc { count: 0 }),
+                WorldScene::default(),
+                Visibility::default(),
+                Aabb::default(),
+            ))
+            .id();
+        (app, shown)
+    }
+
+    fn shown_text(app: &App, shown: Entity) -> Option<String> {
+        let frame = app.world().get::<VelystFrame>(shown)?;
+        frame.0.as_ref().map(text_of)
+    }
+
+    fn count(app: &mut App, shown: Entity, count: i64) {
+        app.world_mut()
+            .get_mut::<VelystFunc<CountFunc>>(shown)
+            .unwrap()
+            .data
+            .count = count;
+    }
+
+    #[test]
+    fn content_changed_during_a_layout_shows_after_it() {
+        let (mut app, shown) = counting(VelystCompile::Asynchronous);
+        update_until(&mut app, |app| {
+            shown_text(app, shown).as_deref() == Some("0")
+        });
+
+        count(&mut app, shown, 1);
+        app.update();
+        let task = app.world().get::<LayoutTask>(shown).unwrap();
+        assert!(task.running.is_some(), "laying out the slow one");
+        count(&mut app, shown, 2);
+        update_until(&mut app, |app| {
+            shown_text(app, shown).as_deref() == Some("2")
+        });
+    }
+
+    #[test]
+    fn a_synchronous_layout_shows_in_the_update_that_requests_it() {
+        let (mut app, shown) = counting(VelystCompile::Synchronous);
+        // Added, then evaluated, then compiled and laid out.
+        app.update();
+        app.update();
+        assert_eq!(shown_text(&app, shown).as_deref(), Some("0"));
+
+        count(&mut app, shown, 1);
+        app.update();
+        assert_eq!(shown_text(&app, shown).as_deref(), Some("1"));
+    }
 
     #[test]
     fn filtered_group_draws_unfiltered() {

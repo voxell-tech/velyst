@@ -13,7 +13,6 @@ pub use typst;
 pub use velyst_world;
 
 pub mod prelude {
-    pub use crate::VelystSet;
     pub use crate::asset::{VelystModules, VelystSource};
     pub use crate::ext::{ScopeError, ScopeExt, UnitExt};
     pub use crate::func::{
@@ -24,6 +23,7 @@ pub mod prelude {
         UiScene, VelystFrame, VelystKanva, WorldScene,
     };
     pub use crate::typst_func;
+    pub use crate::{VelystCompile, VelystSet};
     pub use typst::foundations::Content;
     pub use typst::foundations::NativeElement;
     pub use typst::layout::Abs;
@@ -35,6 +35,8 @@ pub mod asset;
 pub mod ext;
 pub mod func;
 pub mod renderer;
+#[cfg(test)]
+mod testing;
 
 /// Plugin for loading and rendering [Typst][typst] content.
 pub struct VelystPlugin;
@@ -84,6 +86,19 @@ fn asset_base() -> std::path::PathBuf {
     }
 }
 
+/// Where Velyst evaluates sources and lays out content. The resource
+/// can be changed at runtime.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VelystCompile {
+    /// As tasks on Bevy's async compute task pool, so a slow compile
+    /// does not block the frame. Results appear one or more frames
+    /// later. On wasm, tasks run on the main thread between frames.
+    #[default]
+    Asynchronous,
+    /// In the frame that requests it.
+    Synchronous,
+}
+
 /// Velyst rendering pipeline.
 #[derive(SystemSet, Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum VelystSet {
@@ -95,7 +110,9 @@ pub enum VelystSet {
     Compile,
     /// Layout [`func::VelystContent`] and render into
     /// [`UiVelloScene`][bevy_vello::prelude::UiVelloScene] or
-    /// [`VelloScene2d`][bevy_vello::prelude::VelloScene2d].
+    /// [`VelloScene2d`][bevy_vello::prelude::VelloScene2d]. With
+    /// [`VelystCompile::Asynchronous`], this spawns layout tasks and
+    /// applies the results of finished ones.
     Layout,
     /// Post-layout hook for downstream systems.
     PostLayout,
