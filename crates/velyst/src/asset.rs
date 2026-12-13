@@ -29,9 +29,9 @@ impl Plugin for TypstAssetPlugin {
     }
 }
 
-/// Sources pending evaluation, and the batch being evaluated off the
-/// frame. Only one batch runs at a time, so a source's modules are
-/// applied in the order its changes occurred.
+/// Sources pending evaluation, and the batch being evaluated
+/// asynchronously. Only one batch runs at a time, so a source's
+/// modules are applied in the order its changes occurred.
 #[derive(Resource, Default)]
 struct Evaluating {
     next: Vec<AssetId<VelystSource>>,
@@ -96,12 +96,12 @@ fn eval_source(
         .collect::<Vec<_>>();
     world.file_slots.reset();
     match *compile {
-        VelystCompile::InFrame => {
+        VelystCompile::Synchronous => {
             for (id, source) in batch {
                 keep(id, world.eval_source(&source));
             }
         }
-        VelystCompile::OffFrame => {
+        VelystCompile::Asynchronous => {
             let world = world.to_owned_world();
             evaluating.task =
                 Some(AsyncComputeTaskPool::get().spawn(async move {

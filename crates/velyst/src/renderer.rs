@@ -288,12 +288,12 @@ impl LayoutTask {
         region: Region,
     ) -> Option<Frame> {
         match compile {
-            VelystCompile::InFrame => {
+            VelystCompile::Synchronous => {
                 // An in-flight task's result would be stale.
                 *self = Self::default();
                 world.layout_frame(content, region)
             }
-            VelystCompile::OffFrame => {
+            VelystCompile::Asynchronous => {
                 if self.running.is_some() {
                     self.next = Some((content.clone(), region));
                 } else {
@@ -683,7 +683,7 @@ mod tests {
 
     #[test]
     fn content_changed_during_a_layout_shows_after_it() {
-        let (mut app, shown) = counting(VelystCompile::OffFrame);
+        let (mut app, shown) = counting(VelystCompile::Asynchronous);
         update_until(&mut app, |app| {
             shown_text(app, shown).as_deref() == Some("0")
         });
@@ -699,8 +699,8 @@ mod tests {
     }
 
     #[test]
-    fn in_the_frame_a_layout_shows_in_the_frame_it_was_asked_in() {
-        let (mut app, shown) = counting(VelystCompile::InFrame);
+    fn a_synchronous_layout_shows_in_the_update_that_requests_it() {
+        let (mut app, shown) = counting(VelystCompile::Synchronous);
         // Added, then evaluated, then compiled and laid out.
         app.update();
         app.update();

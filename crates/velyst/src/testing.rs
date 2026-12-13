@@ -3,8 +3,9 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use typst::layout::{Frame, FrameItem};
 
-/// Updates `app` until `done` returns true, since off-frame compiles
-/// can take several updates to finish. Panics after ten seconds.
+/// Updates `app` until `done` returns true, since asynchronous
+/// compiles can take several updates to finish. Panics after ten
+/// seconds.
 pub fn update_until(
     app: &mut App,
     mut done: impl FnMut(&mut App) -> bool,
