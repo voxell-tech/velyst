@@ -30,7 +30,7 @@ impl Plugin for VelystRendererPlugin {
             PostUpdate,
             (
                 (
-                    (show_ui_layouts, show_world_layouts),
+                    (apply_ui_layouts, apply_world_layouts),
                     (layout_ui_content, layout_world_content),
                     comemo_evict,
                     build_kanva_scene,
@@ -109,7 +109,7 @@ fn layout_ui_content(
         if let Some(frame) =
             task.lay_out(&world, *compile, &content.0, region)
         {
-            show_ui_frame(
+            apply_ui_frame(
                 frame,
                 scale_factor,
                 &mut scene,
@@ -120,7 +120,7 @@ fn layout_ui_content(
 }
 
 /// Applies the results of finished UI layout tasks.
-fn show_ui_layouts(
+fn apply_ui_layouts(
     world: VelystWorld,
     mut q_tasks: Query<
         (
@@ -135,8 +135,8 @@ fn show_ui_layouts(
     for (mut task, mut scene, mut content_size, target_info) in
         q_tasks.iter_mut()
     {
-        if let Some(frame) = task.finished(&world) {
-            show_ui_frame(
+        if let Some(frame) = task.poll(&world) {
+            apply_ui_frame(
                 frame,
                 target_info.scale_factor(),
                 &mut scene,
@@ -146,7 +146,7 @@ fn show_ui_layouts(
     }
 }
 
-fn show_ui_frame(
+fn apply_ui_frame(
     frame: Frame,
     scale_factor: f32,
     scene: &mut VelystFrame,
@@ -205,7 +205,7 @@ fn layout_world_content(
         if let Some(frame) =
             task.lay_out(&world, *compile, &content.0, region)
         {
-            show_world_frame(
+            apply_world_frame(
                 frame,
                 world_scene,
                 &mut scene,
@@ -216,7 +216,7 @@ fn layout_world_content(
 }
 
 /// Applies the results of finished world layout tasks.
-fn show_world_layouts(
+fn apply_world_layouts(
     world: VelystWorld,
     mut q_tasks: Query<(
         &mut LayoutTask,
@@ -228,8 +228,8 @@ fn show_world_layouts(
     for (mut task, mut scene, world_scene, mut aabb) in
         q_tasks.iter_mut()
     {
-        if let Some(frame) = task.finished(&world) {
-            show_world_frame(
+        if let Some(frame) = task.poll(&world) {
+            apply_world_frame(
                 frame,
                 world_scene,
                 &mut scene,
@@ -239,7 +239,7 @@ fn show_world_layouts(
     }
 }
 
-fn show_world_frame(
+fn apply_world_frame(
     frame: Frame,
     world_scene: &WorldScene,
     scene: &mut VelystFrame,
@@ -310,7 +310,7 @@ impl LayoutTask {
 
     /// The frame of a task completed since the last call. Spawns the
     /// queued layout, if any.
-    fn finished(&mut self, world: &VelystWorld) -> Option<Frame> {
+    fn poll(&mut self, world: &VelystWorld) -> Option<Frame> {
         let frame = check_ready(self.running.as_mut()?)?;
         self.running = self.next.take().map(|(content, region)| {
             spawn_layout(world.to_owned_world(), content, region)
@@ -635,7 +635,7 @@ mod tests {
 
     /// An app showing `main(count)` from a source that takes a while
     /// to lay out a count of one.
-    fn counting(compile: VelystCompile) -> (App, Entity) {
+    fn count_app(compile: VelystCompile) -> (App, Entity) {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -673,7 +673,7 @@ mod tests {
         frame.0.as_ref().map(text_of)
     }
 
-    fn count(app: &mut App, shown: Entity, count: i64) {
+    fn set_count(app: &mut App, shown: Entity, count: i64) {
         app.world_mut()
             .get_mut::<VelystFunc<CountFunc>>(shown)
             .unwrap()
@@ -683,16 +683,16 @@ mod tests {
 
     #[test]
     fn content_changed_during_a_layout_shows_after_it() {
-        let (mut app, shown) = counting(VelystCompile::Asynchronous);
+        let (mut app, shown) = count_app(VelystCompile::Asynchronous);
         update_until(&mut app, |app| {
             shown_text(app, shown).as_deref() == Some("0")
         });
 
-        count(&mut app, shown, 1);
+        set_count(&mut app, shown, 1);
         app.update();
         let task = app.world().get::<LayoutTask>(shown).unwrap();
         assert!(task.running.is_some(), "laying out the slow one");
-        count(&mut app, shown, 2);
+        set_count(&mut app, shown, 2);
         update_until(&mut app, |app| {
             shown_text(app, shown).as_deref() == Some("2")
         });
@@ -700,13 +700,13 @@ mod tests {
 
     #[test]
     fn a_synchronous_layout_shows_in_the_update_that_requests_it() {
-        let (mut app, shown) = counting(VelystCompile::Synchronous);
+        let (mut app, shown) = count_app(VelystCompile::Synchronous);
         // Added, then evaluated, then compiled and laid out.
         app.update();
         app.update();
         assert_eq!(shown_text(&app, shown).as_deref(), Some("0"));
 
-        count(&mut app, shown, 1);
+        set_count(&mut app, shown, 1);
         app.update();
         assert_eq!(shown_text(&app, shown).as_deref(), Some("1"));
     }

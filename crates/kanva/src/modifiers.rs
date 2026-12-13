@@ -79,9 +79,9 @@ impl<'a> GroupModEntry<'a> {
 
 /// Per-path field overrides, keyed by path index.
 ///
-/// Each field has its own map. Absent entry = keep stored value.
-/// For optional-target fields (`fill`, `stroke`), `None` clears the
-/// field.
+/// Each field has its own map. Absent entry = retain the stored
+/// value. For optional-target fields (`fill`, `stroke`), `None`
+/// clears the field.
 ///
 /// Methods return `&mut Self` for chaining.
 #[derive(Default, Debug, Clone)]
@@ -156,8 +156,8 @@ impl PathMods {
 
 /// Per-group field overrides, keyed by group index.
 ///
-/// Each field has its own map. Absent entry = keep stored value.
-/// For `clip`, `None` clears the clip entirely.
+/// Each field has its own map. Absent entry = retain the stored
+/// value. For `clip`, `None` clears the clip entirely.
 ///
 /// Methods return `&mut Self` for chaining.
 #[derive(Default, Debug, Clone)]

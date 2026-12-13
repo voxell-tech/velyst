@@ -404,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn labelled_keeps_repeats_in_build_order() {
+    fn labelled_retains_repeats_in_build_order() {
         let mut b = KanvaBuilder::new();
         let brush = Brush::default();
         KanvaSink::push_context(&mut b, "a");
