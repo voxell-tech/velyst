@@ -65,8 +65,8 @@ impl Default for TypstRoot {
 }
 
 /// The folder Bevy's assets are read from: next to the executable (or
-/// the crate, under Cargo). A browser has no such folder, so its paths
-/// stay relative.
+/// the crate, under Cargo). A browser has no such folder, so its
+/// paths stay relative.
 fn asset_base() -> PathBuf {
     #[cfg(not(target_arch = "wasm32"))]
     {
