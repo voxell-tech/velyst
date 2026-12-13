@@ -146,3 +146,68 @@ fn a_system_compile_reads_a_file_handed_over_after_the_last_one() {
         .insert("project/lib.typ", Bytes::new(b"#let answer = 42"));
     assert!(evaluates(&mut world));
 }
+
+#[test]
+fn an_error_in_the_compiled_source_is_on_its_line() {
+    let pieces = Pieces::new();
+    let errors = pieces
+        .world()
+        .eval(&main_typ("#let x = 1\n#let y = (1 +"))
+        .output
+        .expect_err("the source has an error");
+    let location = errors[0].location.as_ref().expect("a location");
+    assert_eq!(location.file, main_typ("").id());
+    assert_eq!(location.line, 2);
+    assert_eq!(location.text, "#let y = (1 +");
+    assert_eq!(errors[0].raised_in, None);
+}
+
+#[test]
+fn an_error_in_a_package_is_on_the_line_calling_it() {
+    let mut pieces = Pieces::new();
+    let package = Path::new("packages/preview/boom/0.1.0");
+    pieces.files.insert(
+        package.join("typst.toml"),
+        Bytes::new(
+            b"[package]\nname = \"boom\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n",
+        ),
+    );
+    pieces.files.insert(
+        package.join("lib.typ"),
+        Bytes::new(b"#let boom(why) = panic(why)"),
+    );
+    let errors = pieces
+        .world()
+        .eval(&main_typ(
+            "#import \"@preview/boom:0.1.0\": boom\n\n#boom(\"bad\")",
+        ))
+        .output
+        .expect_err("the package panics");
+    let location = errors[0].location.as_ref().expect("a location");
+    assert_eq!(location.line, 3);
+    assert_eq!(location.text, "#boom(\"bad\")");
+    let raised_in =
+        errors[0].raised_in.as_ref().expect("raised elsewhere");
+    assert!(matches!(raised_in.file.root(), VirtualRoot::Package(_)));
+}
+
+#[test]
+fn a_layout_error_is_on_the_line_of_the_source_compiled_before() {
+    let pieces = Pieces::new();
+    let world = pieces.world();
+    let module = world
+        .eval(&main_typ("Hello\n#context panic(\"late\")"))
+        .output
+        .expect("the source evaluates");
+    let region = Region::new(
+        typst::layout::Size::splat(typst::layout::Abs::pt(100.0)),
+        typst::layout::Axes::splat(false),
+    );
+    let compiled = world.layout(&module.content(), region);
+    // The frame is laid out without the context, whose error Typst
+    // delays.
+    assert!(compiled.output.is_ok());
+    let error = &compiled.diagnostics[0];
+    assert_eq!(error.severity, Severity::Error);
+    assert_eq!(error.location.as_ref().expect("a location").line, 2);
+}

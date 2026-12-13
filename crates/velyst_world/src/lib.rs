@@ -13,9 +13,10 @@ use bevy_ecs::change_detection::DetectChanges;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::system::{Res, ResMut, SystemParam};
 use chrono::{DateTime, Datelike, Local, Timelike};
+use ecow::EcoVec;
 use typst::comemo::Track;
 use typst::diag::{
-    FileResult, Severity, SourceDiagnostic, SourceResult, Warned,
+    FileResult, Severity, SourceDiagnostic, SourceResult,
 };
 use typst::engine::{Engine, Route, Sink, Traced};
 use typst::foundations::{
@@ -26,8 +27,9 @@ use typst::layout::{Frame, Region};
 use typst::syntax::{FileId, Source};
 use typst::text::{Font, FontBook};
 use typst::utils::{LazyHash, Protected};
-use typst::{Library, LibraryExt, WorldExt};
+use typst::{Library, LibraryExt};
 
+mod diagnostic;
 mod files;
 mod fonts;
 mod packages;
@@ -35,6 +37,7 @@ mod slots;
 #[cfg(test)]
 mod tests;
 
+pub use diagnostic::{Diagnostic, Location};
 pub use files::VelystFiles;
 pub use fonts::{FontSlot, TypstFonts};
 pub use packages::TypstPackageDownload;
@@ -143,41 +146,60 @@ impl VelystWorld<'_> {
         }
     }
 
-    /// Evaluates `source` into a module, logging its warnings, or its
-    /// errors when it fails.
+    /// Evaluates `source` into a module, logging its diagnostics.
     pub fn eval_source(&self, source: &Source) -> Option<Module> {
-        let world = self.typst();
-        let Warned { output, warnings } = world.eval(source);
-        world.log(&warnings);
+        let Compiled {
+            output,
+            diagnostics,
+        } = self.typst().eval(source);
+        log(&diagnostics);
         output
             .inspect_err(|errors| {
                 tracing::error!(
                     "Evaluation failed for {:?}!",
                     source.id()
                 );
-                world.log(errors);
+                log(errors);
             })
             .ok()
     }
 
-    /// Lays `content` out in `region`, logging its warnings, or its
-    /// errors when it fails.
+    /// Lays `content` out in `region`, logging its diagnostics.
     pub fn layout_frame(
         &self,
         content: &Content,
         region: Region,
     ) -> Option<Frame> {
-        let world = self.typst();
-        let Warned { output, warnings } =
-            world.layout(content, region);
-        world.log(&warnings);
+        let Compiled {
+            output,
+            diagnostics,
+        } = self.typst().layout(content, region);
+        log(&diagnostics);
         output
             .inspect_err(|errors| {
                 tracing::error!("Layout failed!");
-                world.log(errors);
+                log(errors);
             })
             .ok()
     }
+}
+
+fn log(diagnostics: &[Diagnostic]) {
+    for diagnostic in diagnostics {
+        match diagnostic.severity {
+            Severity::Error => tracing::error!("{diagnostic}"),
+            Severity::Warning => tracing::warn!("{diagnostic}"),
+        }
+    }
+}
+
+/// What a compile gives: its output or the errors that stopped it,
+/// and the diagnostics that didn't.
+#[derive(Debug, Clone)]
+pub struct Compiled<T> {
+    pub output: Result<T, Vec<Diagnostic>>,
+    /// Warnings, and in a layout, the errors Typst delays.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// A Typst world over borrowed pieces.
@@ -192,10 +214,11 @@ pub struct TypstWorld<'a> {
 }
 
 impl TypstWorld<'_> {
-    pub fn eval(
-        &self,
-        source: &Source,
-    ) -> Warned<SourceResult<Module>> {
+    /// Evaluates `source` into a module. The world keeps `source` as
+    /// its file's, for this compile and the diagnostics of later
+    /// ones.
+    pub fn eval(&self, source: &Source) -> Compiled<Module> {
+        self.slots.give(source.clone());
         let world: &dyn typst::World = self;
         let mut sink = Sink::new();
         let output = typst_eval::eval(
@@ -206,19 +229,14 @@ impl TypstWorld<'_> {
             Route::default().track(),
             source,
         );
-        Warned {
-            output,
-            warnings: sink.warnings(),
-        }
+        self.compiled(output, sink.warnings())
     }
 
-    /// Lays `content` out in `region`. The warnings include the
-    /// errors Typst delays, which don't stop the layout.
     pub fn layout(
         &self,
         content: &Content,
         region: Region,
-    ) -> Warned<SourceResult<Frame>> {
+    ) -> Compiled<Frame> {
         let world: &dyn typst::World = self;
         let styles = StyleChain::new(&world.library().styles);
         let introspector = EmptyIntrospector;
@@ -252,58 +270,26 @@ impl TypstWorld<'_> {
             )
         };
 
-        let mut warnings = sink.delayed();
-        warnings.extend(sink.warnings());
-        Warned { output, warnings }
+        let mut diagnostics = sink.delayed();
+        diagnostics.extend(sink.warnings());
+        self.compiled(output, diagnostics)
     }
 
-    /// Logs each of `diagnostics` as the error or warning it is.
-    pub fn log(&self, diagnostics: &[SourceDiagnostic]) {
-        for diagnostic in diagnostics {
-            let text = self.describe(diagnostic);
-            match diagnostic.severity {
-                Severity::Error => tracing::error!("{text}"),
-                Severity::Warning => tracing::warn!("{text}"),
-            }
-        }
-    }
-
-    /// `diagnostic` as text: its message, its file, line and column
-    /// (when the file is one the world reads), its trace and its
-    /// hints.
-    pub fn describe(&self, diagnostic: &SourceDiagnostic) -> String {
-        let location = diagnostic.span.id().map(|id| {
-            let line_col = typst::World::source(self, id)
-                .ok()
-                .zip(self.range(diagnostic.span))
-                .and_then(|(source, range)| {
-                    source.lines().byte_to_line_column(range.start)
-                });
-            match line_col {
-                Some((line, col)) => {
-                    format!(
-                        "In file: {:?}:{}:{}",
-                        id,
-                        line + 1,
-                        col + 1
-                    )
-                }
-                None => format!("In file: {:?}", id),
-            }
-        });
-        format!(
-            "\n{}\n{}\nTrace: {:?}\nHints: {}",
-            diagnostic.message,
-            location
-                .unwrap_or_else(|| "In file: <unknown>".to_string()),
-            diagnostic.trace,
-            diagnostic
-                .hints
+    fn compiled<T>(
+        &self,
+        output: SourceResult<T>,
+        diagnostics: EcoVec<SourceDiagnostic>,
+    ) -> Compiled<T> {
+        let diagnose = |diagnostics: &[SourceDiagnostic]| {
+            diagnostics
                 .iter()
-                .map(|h| h.v.as_str())
+                .map(|diagnostic| self.diagnose(diagnostic))
                 .collect::<Vec<_>>()
-                .join("\n")
-        )
+        };
+        Compiled {
+            output: output.map_err(|errors| diagnose(&errors)),
+            diagnostics: diagnose(&diagnostics),
+        }
     }
 }
 

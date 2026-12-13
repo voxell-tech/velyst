@@ -1,0 +1,122 @@
+use std::fmt;
+
+use ecow::EcoString;
+use typst::WorldExt;
+use typst::diag::{Severity, SourceDiagnostic};
+use typst::syntax::{DiagSpan, FileId, VirtualRoot};
+
+use crate::TypstWorld;
+
+/// A Typst error or warning, located in the project's own files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub severity: Severity,
+    pub message: EcoString,
+    /// Where in the project's files it is: where it was raised, or,
+    /// for one raised in a package, the line that called into it.
+    pub location: Option<Location>,
+    /// Where it was raised, when that is not its location.
+    pub raised_in: Option<Location>,
+    pub hints: Vec<EcoString>,
+}
+
+/// A place in a file, with the text of its line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    pub file: FileId,
+    /// 1-based.
+    pub line: usize,
+    /// 1-based.
+    pub column: usize,
+    pub text: EcoString,
+}
+
+impl TypstWorld<'_> {
+    pub fn diagnose(
+        &self,
+        diagnostic: &SourceDiagnostic,
+    ) -> Diagnostic {
+        let raised = self.locate(diagnostic.span);
+        let in_project = |location: &Location| {
+            matches!(location.file.root(), VirtualRoot::Project)
+        };
+        // The trace runs from the innermost call outwards, so the
+        // first in the project is the line nearest to where it was
+        // raised.
+        let location =
+            raised.clone().filter(in_project).or_else(|| {
+                diagnostic.trace.iter().find_map(|point| {
+                    self.locate(point.span.into()).filter(in_project)
+                })
+            });
+        let raised_in =
+            raised.filter(|raised| location.as_ref() != Some(raised));
+        Diagnostic {
+            severity: diagnostic.severity,
+            message: diagnostic.message.clone(),
+            location,
+            raised_in,
+            hints: diagnostic
+                .hints
+                .iter()
+                .map(|hint| hint.v.clone())
+                .collect(),
+        }
+    }
+
+    fn locate(&self, span: DiagSpan) -> Option<Location> {
+        let file = span.id()?;
+        let source = typst::World::source(self, file).ok()?;
+        let range = self.range(span)?;
+        let (line, column) =
+            source.lines().byte_to_line_column(range.start)?;
+        let text =
+            source.text().lines().nth(line).unwrap_or_default();
+        Some(Location {
+            file,
+            line: line + 1,
+            column: column + 1,
+            text: text.into(),
+        })
+    }
+}
+
+/// Written as a compiler writes it:
+///
+/// ```text
+/// error: expected expression
+///   --> /main.typ:2:13
+///    | #let y = (1 +
+///   raised in @preview/cetz:0.5.3/src/draw.typ:10:2
+///   hint: ...
+/// ```
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let severity = match self.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        write!(f, "{severity}: {}", self.message)?;
+        if let Some(location) = &self.location {
+            write!(f, "\n  --> {location}\n   | {}", location.text)?;
+        }
+        if let Some(raised_in) = &self.raised_in {
+            write!(f, "\n  raised in {raised_in}")?;
+        }
+        for hint in &self.hints {
+            write!(f, "\n  hint: {hint}")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Location {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let path = self.file.vpath().get_with_slash();
+        match self.file.root() {
+            VirtualRoot::Package(spec) => write!(f, "{spec}{path}")?,
+            _ => write!(f, "{path}")?,
+        }
+        write!(f, ":{}:{}", self.line, self.column)
+    }
+}

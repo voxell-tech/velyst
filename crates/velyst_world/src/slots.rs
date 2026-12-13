@@ -40,6 +40,11 @@ impl TypstFileSlots {
         }
     }
 
+    /// Keeps `source` as its file's source, ahead of the file.
+    pub(crate) fn give(&self, source: Source) {
+        self.with(source.id(), |slot| slot.given = Some(source));
+    }
+
     pub(crate) fn with<T>(
         &self,
         id: FileId,
@@ -61,6 +66,8 @@ pub(crate) struct FileSlot {
     source: SlotCell<Source>,
     /// The lazily loaded raw byte buffer.
     file: SlotCell<Bytes>,
+    /// The source a compile was given for this file.
+    given: Option<Source>,
 }
 
 impl FileSlot {
@@ -70,6 +77,7 @@ impl FileSlot {
             id,
             source: SlotCell::new(),
             file: SlotCell::new(),
+            given: None,
         }
     }
 
@@ -80,6 +88,9 @@ impl FileSlot {
         project_root: &Path,
         download: &TypstPackageDownload,
     ) -> FileResult<Source> {
+        if let Some(given) = &self.given {
+            return Ok(given.clone());
+        }
         self.source.get_or_init(
             files,
             || system_path(files, project_root, self.id, download),
