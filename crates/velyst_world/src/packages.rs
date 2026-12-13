@@ -1,6 +1,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use bevy_ecs::resource::Resource;
 use ecow::eco_format;
@@ -58,9 +59,18 @@ pub(crate) fn package_dir(
         ))));
     }
     let dir = cache.join(relative);
-    download_package(spec, &dir)?;
+    // One download at a time, so two compiles never unpack the same
+    // package into the same folder; the one that waited finds it
+    // there.
+    let _one_at_a_time =
+        DOWNLOADING.lock().unwrap_or_else(PoisonError::into_inner);
+    if !files.is_dir(&dir) {
+        download_package(spec, &dir)?;
+    }
     Ok(dir)
 }
+
+static DOWNLOADING: Mutex<()> = Mutex::new(());
 
 /// The largest package download accepted.
 #[cfg(not(target_arch = "wasm32"))]

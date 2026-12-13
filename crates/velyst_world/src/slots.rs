@@ -43,152 +43,151 @@ impl TypstFileSlots {
     /// Keeps `source`, evaluated, to locate the diagnostics of later
     /// compiles in. Its file is still read as the file.
     pub(crate) fn keep_evaluated(&self, source: Source) {
-        self.with(source.id(), |slot| slot.evaluated = Some(source));
+        let id = source.id();
+        self.slot(id, |slot| slot.evaluated = Some(source));
     }
 
     pub(crate) fn evaluated(&self, id: FileId) -> Option<Source> {
-        self.with(id, |slot| slot.evaluated.clone())
+        self.slot(id, |slot| slot.evaluated.clone())
     }
 
-    pub(crate) fn with<T>(
+    /// The source of `id`'s file.
+    pub(crate) fn source(
+        &self,
+        id: FileId,
+        files: &VelystFiles,
+        project_root: &Path,
+        packages: &TypstPackages,
+    ) -> FileResult<Source> {
+        let known = self.slot(id, |slot| slot.source.read_now());
+        if let Some(source) = known {
+            return source;
+        }
+        let read = read_file(files, project_root, id, packages);
+        self.slot(id, |slot| {
+            slot.source.keep(read, |data, prev| {
+                let text = decode_utf8(data.as_slice())?;
+                if let Some(mut prev) = prev {
+                    prev.replace(text);
+                    Ok(prev)
+                } else {
+                    Ok(Source::new(id, text.into()))
+                }
+            })
+        })
+    }
+
+    /// The bytes of `id`'s file.
+    pub(crate) fn file(
+        &self,
+        id: FileId,
+        files: &VelystFiles,
+        project_root: &Path,
+        packages: &TypstPackages,
+    ) -> FileResult<Bytes> {
+        if let Some(bytes) =
+            self.slot(id, |slot| slot.file.read_now())
+        {
+            return bytes;
+        }
+        let read = read_file(files, project_root, id, packages);
+        self.slot(id, |slot| slot.file.keep(read, |data, _| Ok(data)))
+    }
+
+    /// Runs `f` on `id`'s slot. The lock is held only for `f`, so
+    /// compiles on other threads read their files meanwhile.
+    fn slot<T>(
         &self,
         id: FileId,
         f: impl FnOnce(&mut FileSlot) -> T,
     ) -> T {
         let mut slots = self.slots.lock().unwrap();
-        f(slots.entry(id).or_insert_with(|| FileSlot::new(id)))
+        f(slots.entry(id).or_default())
     }
 }
 
-/// Holds the processed data for a file ID.
-///
-/// Both fields can be populated if the file is both imported and
-/// read().
-pub(crate) struct FileSlot {
-    /// The slot's file id.
-    id: FileId,
-    /// The lazily loaded and incrementally updated source file.
+/// What has been read for one file id: as a source, as bytes, or
+/// both.
+#[derive(Default)]
+struct FileSlot {
     source: SlotCell<Source>,
-    /// The lazily loaded raw byte buffer.
     file: SlotCell<Bytes>,
     /// The source last evaluated for this file.
     evaluated: Option<Source>,
 }
 
 impl FileSlot {
-    /// Create a new path slot.
-    fn new(id: FileId) -> Self {
-        Self {
-            id,
-            source: SlotCell::new(),
-            file: SlotCell::new(),
-            evaluated: None,
-        }
-    }
-
-    /// Retrieve the source for this file.
-    pub(crate) fn source(
-        &mut self,
-        files: &VelystFiles,
-        project_root: &Path,
-        packages: &TypstPackages,
-    ) -> FileResult<Source> {
-        self.source.get_or_init(
-            files,
-            || system_path(files, project_root, self.id, packages),
-            |data, prev| {
-                let text = decode_utf8(data.as_slice())?;
-                if let Some(mut prev) = prev {
-                    prev.replace(text);
-                    Ok(prev)
-                } else {
-                    Ok(Source::new(self.id, text.into()))
-                }
-            },
-        )
-    }
-
-    /// Retrieve the file's bytes.
-    pub(crate) fn file(
-        &mut self,
-        files: &VelystFiles,
-        project_root: &Path,
-        packages: &TypstPackages,
-    ) -> FileResult<Bytes> {
-        self.file.get_or_init(
-            files,
-            || system_path(files, project_root, self.id, packages),
-            |data, _| Ok(data),
-        )
-    }
-
-    /// Reset the accessed state of the file.
     fn reset(&mut self) {
         self.source.reset();
         self.file.reset();
     }
 }
 
-/// Lazily processes data for a file.
+/// What was made from a file, with a hash of what it was made from.
 struct SlotCell<T> {
-    /// The processed data.
     data: Option<FileResult<T>>,
-    /// A hash of the raw file contents / access error.
     fingerprint: u128,
-    /// Whether the slot has been accessed in the current
-    /// compilation.
-    accessed: bool,
+    /// Whether the file has been read since the last reset.
+    read: bool,
 }
 
-impl<T: Clone> SlotCell<T> {
-    /// Creates a new, empty cell.
-    fn new() -> Self {
+impl<T> Default for SlotCell<T> {
+    fn default() -> Self {
         Self {
             data: None,
             fingerprint: 0,
-            accessed: false,
+            read: false,
         }
     }
+}
 
-    /// Reset the accessed state of the file.
+impl<T: Clone> SlotCell<T> {
     fn reset(&mut self) {
-        self.accessed = false;
+        self.read = false;
     }
 
-    /// Gets the contents of the cell or initialize them.
-    fn get_or_init(
+    /// What was made from the file, when it has been read since the
+    /// last reset.
+    fn read_now(&self) -> Option<FileResult<T>> {
+        self.read.then(|| self.data.clone()).flatten()
+    }
+
+    /// Keeps what `make` makes from `read`, or what was made before
+    /// when the file is unchanged. Another thread may have read the
+    /// file meanwhile; what it kept stands, so every compile until
+    /// the next reset sees the file as it was first read.
+    fn keep(
         &mut self,
-        files: &VelystFiles,
-        path: impl FnOnce() -> FileResult<PathBuf>,
-        f: impl FnOnce(Bytes, Option<T>) -> FileResult<T>,
+        read: FileResult<Bytes>,
+        make: impl FnOnce(Bytes, Option<T>) -> FileResult<T>,
     ) -> FileResult<T> {
-        // If we accessed the file already in this compilation,
-        // retrieve it.
-        if mem::replace(&mut self.accessed, true)
-            && let Some(data) = &self.data
-        {
-            return data.clone();
+        if let Some(kept) = self.read_now() {
+            return kept;
         }
-
-        // Read and hash the file.
-        let result = path().and_then(|p| read(files, &p));
-        let fingerprint = typst::utils::hash128(&result);
-
-        // If the file contents didn't change, yield the old processed
-        // data.
+        self.read = true;
+        let fingerprint = typst::utils::hash128(&read);
         if mem::replace(&mut self.fingerprint, fingerprint)
             == fingerprint
             && let Some(data) = &self.data
         {
             return data.clone();
         }
-
         let prev = self.data.take().and_then(Result::ok);
-        let value = result.and_then(|data| f(data, prev));
+        let value = read.and_then(|data| make(data, prev));
         self.data = Some(value.clone());
-
         value
     }
+}
+
+/// Reads `id`'s file, downloading its package first if need be.
+fn read_file(
+    files: &VelystFiles,
+    project_root: &Path,
+    id: FileId,
+    packages: &TypstPackages,
+) -> FileResult<Bytes> {
+    system_path(files, project_root, id, packages)
+        .and_then(|path| read(files, &path))
 }
 
 /// Resolves the path of a file id on the system, downloading a
@@ -227,4 +226,29 @@ fn decode_utf8(buf: &[u8]) -> FileResult<&str> {
     Ok(std::str::from_utf8(
         buf.strip_prefix(b"\xef\xbb\xbf").unwrap_or(buf),
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Keeps `text` as the file's bytes and gives back what `cell`
+    /// holds.
+    fn keep(cell: &mut SlotCell<Bytes>, text: &str) -> Vec<u8> {
+        let read = Ok(Bytes::new(text.as_bytes().to_vec()));
+        cell.keep(read, |data, _| Ok(data)).unwrap().to_vec()
+    }
+
+    #[test]
+    fn the_first_read_since_a_reset_stands() {
+        let mut cell = SlotCell::default();
+
+        // Two threads read the file before either kept it, and it
+        // changed in between.
+        assert_eq!(keep(&mut cell, "old"), b"old");
+        assert_eq!(keep(&mut cell, "new"), b"old");
+
+        cell.reset();
+        assert_eq!(keep(&mut cell, "new"), b"new");
+    }
 }
