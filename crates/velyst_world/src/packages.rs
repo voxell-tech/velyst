@@ -97,7 +97,7 @@ fn download_package(
     };
     let response = match ureq::get(&url).call() {
         Ok(response) => response,
-        Err(ureq::Error::Status(404, _)) => {
+        Err(ureq::Error::StatusCode(404)) => {
             return Err(FileError::Package(PackageError::NotFound(
                 spec.clone(),
             )));
@@ -115,6 +115,7 @@ fn download_package(
 
     let mut body = Vec::new();
     response
+        .into_body()
         .into_reader()
         .take(MAX_PACKAGE_BYTES)
         .read_to_end(&mut body)
