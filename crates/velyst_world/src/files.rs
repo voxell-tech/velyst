@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bevy_ecs::resource::Resource;
 use typst::foundations::Bytes;
@@ -18,30 +19,46 @@ use typst::foundations::Bytes;
 /// write).
 #[derive(Resource, Default, Clone)]
 pub struct VelystFiles {
-    handed_over: Arc<BTreeMap<PathBuf, Bytes>>,
+    inserted: Arc<BTreeMap<PathBuf, Bytes>>,
+    /// Identifies these contents: every insert or removal takes a
+    /// new value, unique across all instances.
+    version: u64,
 }
+
+/// The next [`VelystFiles`] version.
+static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
 
 impl VelystFiles {
     /// Inserts `bytes` at `path`, overriding any file there,
     /// including one on disk.
     pub fn insert(&mut self, path: impl Into<PathBuf>, bytes: Bytes) {
-        Arc::make_mut(&mut self.handed_over)
-            .insert(path.into(), bytes);
+        Arc::make_mut(&mut self.inserted).insert(path.into(), bytes);
+        self.version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Removes the file inserted at `path`. Returns whether there was
     /// one.
     pub fn remove(&mut self, path: impl AsRef<Path>) -> bool {
         let path = path.as_ref();
-        self.handed_over.contains_key(path)
-            && Arc::make_mut(&mut self.handed_over)
-                .remove(path)
-                .is_some()
+        if !self.inserted.contains_key(path) {
+            return false;
+        }
+        Arc::make_mut(&mut self.inserted).remove(path);
+        self.version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+
+    /// The version of these contents, which [`TypstFileSlots`]
+    /// tags its cache entries with.
+    ///
+    /// [`TypstFileSlots`]: crate::TypstFileSlots
+    pub(crate) fn version(&self) -> u64 {
+        self.version
     }
 
     pub fn read(&self, path: impl AsRef<Path>) -> io::Result<Bytes> {
         let path = path.as_ref();
-        if let Some(bytes) = self.handed_over.get(path) {
+        if let Some(bytes) = self.inserted.get(path) {
             return Ok(bytes.clone());
         }
         // A browser has no filesystem.
@@ -53,7 +70,7 @@ impl VelystFiles {
         {
             Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("{} was not handed over", path.display()),
+                format!("{} was not inserted", path.display()),
             ))
         }
     }
@@ -64,7 +81,7 @@ impl VelystFiles {
         let path = path.as_ref();
         // Paths order by component, so whatever is inside `path`
         // comes straight after it.
-        match self.handed_over.range(path.to_path_buf()..).next() {
+        match self.inserted.range(path.to_path_buf()..).next() {
             Some((file, _)) if file == path => false,
             Some((file, _)) if file.starts_with(path) => true,
             _ => Self::is_dir_on_disk(path),

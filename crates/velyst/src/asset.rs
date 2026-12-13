@@ -35,8 +35,10 @@ impl Plugin for TypstAssetPlugin {
 #[derive(Resource, Default)]
 struct Evaluating {
     next: Vec<AssetId<VelystSource>>,
-    task: Option<Task<Vec<(AssetId<VelystSource>, Option<Module>)>>>,
+    running: Option<(Vec<AssetId<VelystSource>>, EvalTask)>,
 }
+
+type EvalTask = Task<Vec<(AssetId<VelystSource>, Option<Module>)>>;
 
 fn eval_source(
     world: VelystWorld,
@@ -77,13 +79,25 @@ fn eval_source(
             evaluated.write(VelystSourceEvaluated(id));
         }
     };
-    if let Some(task) = &mut evaluating.task {
-        let Some(batch) = check_ready(task) else {
+    if let Some((ids, task)) = &mut evaluating.running {
+        if let Some(batch) = check_ready(task) {
+            evaluating.running = None;
+            for (id, module) in batch {
+                keep(id, module);
+            }
+        } else if *compile == VelystCompile::Synchronous {
+            // Cancels the batch and evaluates its sources below,
+            // ahead of those queued after it.
+            let mut next = mem::take(ids);
+            evaluating.running = None;
+            for id in mem::take(&mut evaluating.next) {
+                if !next.contains(&id) {
+                    next.push(id);
+                }
+            }
+            evaluating.next = next;
+        } else {
             return;
-        };
-        evaluating.task = None;
-        for (id, module) in batch {
-            keep(id, module);
         }
     }
     if evaluating.next.is_empty() {
@@ -102,9 +116,10 @@ fn eval_source(
             }
         }
         VelystCompile::Asynchronous => {
+            let ids = batch.iter().map(|(id, _)| *id).collect();
             let world = world.to_owned_world();
-            evaluating.task =
-                Some(AsyncComputeTaskPool::get().spawn(async move {
+            let task =
+                AsyncComputeTaskPool::get().spawn(async move {
                     let world = world.as_world();
                     batch
                         .into_iter()
@@ -112,7 +127,8 @@ fn eval_source(
                             (id, world.eval_source(&source))
                         })
                         .collect()
-                }));
+                });
+            evaluating.running = Some((ids, task));
         }
     }
 }
@@ -362,7 +378,7 @@ mod tests {
         app.update();
         update_until(&mut app, |app| {
             let evaluating = app.world().resource::<Evaluating>();
-            evaluating.task.is_none() && evaluating.next.is_empty()
+            evaluating.running.is_none() && evaluating.next.is_empty()
         });
         assert!(
             !app.world()
@@ -384,6 +400,42 @@ mod tests {
                     module.scope().get("answer").is_some()
                 })
         });
+    }
+
+    #[test]
+    fn a_synchronous_update_does_not_wait_for_an_asynchronous_batch()
+    {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            VelystWorldPlugin::default(),
+            TypstAssetPlugin,
+        ));
+        let add = |app: &mut App, path: &str, text: &str| {
+            app.world_mut()
+                .resource_mut::<Assets<VelystSource>>()
+                .add(VelystSource::new(path, text).unwrap())
+        };
+        let slow = add(
+            &mut app,
+            "slow.typ",
+            "#for _ in range(5000000) {}\n#let done = true",
+        );
+        app.update();
+        app.update();
+        assert!(
+            app.world().resource::<Evaluating>().running.is_some(),
+            "evaluating the slow source"
+        );
+
+        app.insert_resource(VelystCompile::Synchronous);
+        let fast = add(&mut app, "fast.typ", "#let answer = 42");
+        app.update();
+        app.update();
+        let modules = app.world().resource::<VelystModules>();
+        assert!(modules.contains_key(&fast.id()));
+        assert!(modules.contains_key(&slow.id()));
     }
 
     #[test]
