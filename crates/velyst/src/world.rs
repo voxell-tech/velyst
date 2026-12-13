@@ -1,10 +1,8 @@
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 use std::{fs, mem};
 
-use bevy::asset::io::file::FileAssetReader;
 use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -62,8 +60,21 @@ pub struct TypstRoot(PathBuf);
 
 impl Default for TypstRoot {
     fn default() -> Self {
-        let base = FileAssetReader::get_base_path();
-        Self(base.join(AssetPlugin::default().file_path))
+        Self(asset_base().join(AssetPlugin::default().file_path))
+    }
+}
+
+/// The folder Bevy's assets are read from: next to the executable (or
+/// the crate, under Cargo). A browser has no such folder, so its
+/// paths stay relative.
+fn asset_base() -> PathBuf {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        bevy::asset::io::file::FileAssetReader::get_base_path()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        PathBuf::new()
     }
 }
 
@@ -110,10 +121,9 @@ pub struct TypstPackageDownload {
 
 impl Default for TypstPackageDownload {
     fn default() -> Self {
-        let base = FileAssetReader::get_base_path();
         Self {
             enabled: cfg!(debug_assertions),
-            cache_dir: base
+            cache_dir: asset_base()
                 .join(AssetPlugin::default().file_path)
                 .join("typst_packages"),
         }
@@ -470,10 +480,13 @@ fn prepare_package(
 
 /// Downloads a package from `packages.typst.org` and extracts it into
 /// `dest`.
+#[cfg(not(target_arch = "wasm32"))]
 fn download_package(
     spec: &PackageSpec,
     dest: &Path,
 ) -> FileResult<PathBuf> {
+    use std::io::Read;
+
     let url = format!(
         "https://packages.typst.org/{}/{}-{}.tar.gz",
         spec.namespace, spec.name, spec.version,
@@ -526,6 +539,18 @@ fn download_package(
     })?;
 
     Ok(dest.to_path_buf())
+}
+
+/// A browser has no folder to unpack a package into, so only packages
+/// already in the cache folder are there.
+#[cfg(target_arch = "wasm32")]
+fn download_package(
+    spec: &PackageSpec,
+    _dest: &Path,
+) -> FileResult<PathBuf> {
+    Err(FileError::Package(PackageError::NetworkFailed(Some(
+        eco_format!("{spec} can't be downloaded in a browser"),
+    ))))
 }
 
 /// Read a file.
