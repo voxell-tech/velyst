@@ -1,9 +1,9 @@
 use std::fmt;
 
 use ecow::EcoString;
-use typst::WorldExt;
 use typst::diag::{Severity, SourceDiagnostic};
-use typst::syntax::{DiagSpan, FileId, VirtualRoot};
+use typst::syntax::{DiagSpan, FileId, VirtualRoot, is_newline};
+use typst::{World, WorldExt};
 
 use crate::TypstWorld;
 
@@ -36,49 +36,57 @@ impl TypstWorld<'_> {
         &self,
         diagnostic: &SourceDiagnostic,
     ) -> Diagnostic {
-        let raised = self.locate(diagnostic.span);
-        let in_project = |location: &Location| {
-            matches!(location.file.root(), VirtualRoot::Project)
-        };
-        // The trace runs from the innermost call outwards, so the
-        // first in the project is the line nearest to where it was
-        // raised.
-        let location =
-            raised.clone().filter(in_project).or_else(|| {
-                diagnostic.trace.iter().find_map(|point| {
-                    self.locate(point.span.into()).filter(in_project)
-                })
-            });
-        let raised_in =
-            raised.filter(|raised| location.as_ref() != Some(raised));
-        Diagnostic {
-            severity: diagnostic.severity,
-            message: diagnostic.message.clone(),
-            location,
-            raised_in,
-            hints: diagnostic
-                .hints
-                .iter()
-                .map(|hint| hint.v.clone())
-                .collect(),
-        }
+        diagnose(self, diagnostic)
     }
+}
 
-    fn locate(&self, span: DiagSpan) -> Option<Location> {
-        let file = span.id()?;
-        let source = typst::World::source(self, file).ok()?;
-        let range = self.range(span)?;
-        let (line, column) =
-            source.lines().byte_to_line_column(range.start)?;
-        let text =
-            source.text().lines().nth(line).unwrap_or_default();
-        Some(Location {
-            file,
-            line: line + 1,
-            column: column + 1,
-            text: text.into(),
+/// `diagnostic`, located in the sources `world` gives.
+pub(crate) fn diagnose(
+    world: &dyn World,
+    diagnostic: &SourceDiagnostic,
+) -> Diagnostic {
+    let raised = locate(world, diagnostic.span);
+    let in_project = |location: &Location| {
+        matches!(location.file.root(), VirtualRoot::Project)
+    };
+    // The trace runs from the innermost call outwards, so the first
+    // in the project is the line nearest to where it was raised.
+    let location = raised.clone().filter(in_project).or_else(|| {
+        diagnostic.trace.iter().find_map(|point| {
+            locate(world, point.span.into()).filter(in_project)
         })
+    });
+    let raised_in =
+        raised.filter(|raised| location.as_ref() != Some(raised));
+    Diagnostic {
+        severity: diagnostic.severity,
+        message: diagnostic.message.clone(),
+        location,
+        raised_in,
+        hints: diagnostic
+            .hints
+            .iter()
+            .map(|hint| hint.v.clone())
+            .collect(),
     }
+}
+
+fn locate(world: &dyn World, span: DiagSpan) -> Option<Location> {
+    let file = span.id()?;
+    let source = world.source(file).ok()?;
+    let range = world.range(span)?;
+    let lines = source.lines();
+    let (line, column) = lines.byte_to_line_column(range.start)?;
+    // Typst's lines, which also end at a lone `\r` or a Unicode line
+    // separator.
+    let text = source.text()[lines.line_to_range(line)?]
+        .trim_end_matches(is_newline);
+    Some(Location {
+        file,
+        line: line + 1,
+        column: column + 1,
+        text: text.into(),
+    })
 }
 
 /// Written as a compiler writes it:

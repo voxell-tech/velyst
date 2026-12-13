@@ -214,12 +214,16 @@ pub struct TypstWorld<'a> {
 }
 
 impl TypstWorld<'_> {
-    /// Evaluates `source` into a module. The world keeps `source` as
-    /// its file's, for this compile and the diagnostics of later
-    /// ones.
+    /// Evaluates `source` into a module. The world keeps `source` to
+    /// locate the diagnostics of later compiles in.
     pub fn eval(&self, source: &Source) -> Compiled<Module> {
-        self.slots.give(source.clone());
-        let world: &dyn typst::World = self;
+        self.slots.keep_evaluated(source.clone());
+        let sources = Sources {
+            world: self,
+            main: Some(source),
+            evaluated: false,
+        };
+        let world: &dyn typst::World = &sources;
         let mut sink = Sink::new();
         let output = typst_eval::eval(
             world.track(),
@@ -229,7 +233,7 @@ impl TypstWorld<'_> {
             Route::default().track(),
             source,
         );
-        self.compiled(output, sink.warnings())
+        compiled(world, output, sink.warnings())
     }
 
     pub fn layout(
@@ -272,24 +276,80 @@ impl TypstWorld<'_> {
 
         let mut diagnostics = sink.delayed();
         diagnostics.extend(sink.warnings());
-        self.compiled(output, diagnostics)
+        let sources = Sources {
+            world: self,
+            main: None,
+            evaluated: true,
+        };
+        compiled(&sources, output, diagnostics)
+    }
+}
+
+fn compiled<T>(
+    world: &dyn typst::World,
+    output: SourceResult<T>,
+    diagnostics: EcoVec<SourceDiagnostic>,
+) -> Compiled<T> {
+    let diagnose = |diagnostics: &[SourceDiagnostic]| {
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic::diagnose(world, diagnostic))
+            .collect::<Vec<_>>()
+    };
+    Compiled {
+        output: output.map_err(|errors| diagnose(&errors)),
+        diagnostics: diagnose(&diagnostics),
+    }
+}
+
+/// A world's sources with others ahead of its files: the source being
+/// evaluated, which is its file's source here whatever another
+/// compile on another thread evaluates meanwhile, and, to locate a
+/// layout's diagnostics, the sources evaluated before.
+struct Sources<'w, 'p> {
+    world: &'w TypstWorld<'p>,
+    main: Option<&'w Source>,
+    evaluated: bool,
+}
+
+impl typst::World for Sources<'_, '_> {
+    fn library(&self) -> &LazyHash<Library> {
+        self.world.library()
     }
 
-    fn compiled<T>(
-        &self,
-        output: SourceResult<T>,
-        diagnostics: EcoVec<SourceDiagnostic>,
-    ) -> Compiled<T> {
-        let diagnose = |diagnostics: &[SourceDiagnostic]| {
-            diagnostics
-                .iter()
-                .map(|diagnostic| self.diagnose(diagnostic))
-                .collect::<Vec<_>>()
-        };
-        Compiled {
-            output: output.map_err(|errors| diagnose(&errors)),
-            diagnostics: diagnose(&diagnostics),
+    fn book(&self) -> &LazyHash<FontBook> {
+        self.world.book()
+    }
+
+    fn main(&self) -> FileId {
+        self.main.map_or_else(|| self.world.main(), Source::id)
+    }
+
+    fn source(&self, id: FileId) -> FileResult<Source> {
+        if let Some(main) = self.main.filter(|main| main.id() == id) {
+            return Ok(main.clone());
         }
+        if self.evaluated
+            && let Some(source) = self.world.slots.evaluated(id)
+        {
+            return Ok(source);
+        }
+        self.world.source(id)
+    }
+
+    fn file(&self, id: FileId) -> FileResult<Bytes> {
+        self.world.file(id)
+    }
+
+    fn font(&self, index: usize) -> Option<Font> {
+        self.world.font(index)
+    }
+
+    fn today(
+        &self,
+        offset: Option<typst::foundations::Duration>,
+    ) -> Option<Datetime> {
+        self.world.today(offset)
     }
 }
 

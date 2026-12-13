@@ -211,3 +211,70 @@ fn a_layout_error_is_on_the_line_of_the_source_compiled_before() {
     assert_eq!(error.severity, Severity::Error);
     assert_eq!(error.location.as_ref().expect("a location").line, 2);
 }
+
+#[test]
+fn an_error_after_a_lone_carriage_return_has_its_line() {
+    let pieces = Pieces::new();
+    let errors = pieces
+        .world()
+        .eval(&main_typ("#let x = 1\r#let y = (1 +"))
+        .output
+        .expect_err("the source has an error");
+    let location = errors[0].location.as_ref().expect("a location");
+    assert_eq!(location.line, 2);
+    assert_eq!(location.text, "#let y = (1 +");
+}
+
+#[test]
+fn a_file_evaluated_before_is_imported_as_it_is_now() {
+    let mut pieces = Pieces::new();
+    let lib = Source::new(
+        FileId::new(RootedPath::new(
+            VirtualRoot::Project,
+            VirtualPath::new("lib.typ").unwrap(),
+        )),
+        "#let answer = 42".into(),
+    );
+    assert!(pieces.world().eval(&lib).output.is_ok());
+
+    pieces
+        .files
+        .insert("project/lib.typ", Bytes::new(b"#let answer = 99"));
+    pieces.slots.reset();
+    let module = pieces
+        .world()
+        .eval(&main_typ(r#"#import "lib.typ": answer"#))
+        .output
+        .expect("lib.typ is imported");
+    assert_eq!(
+        *module.scope().get("answer").unwrap().read(),
+        typst::foundations::Value::Int(99)
+    );
+}
+
+#[test]
+fn threads_compiling_one_file_each_see_their_own_version() {
+    let pieces = Pieces::new();
+    std::thread::scope(|scope| {
+        for thread in 0..8 {
+            let pieces = &pieces;
+            scope.spawn(move || {
+                let line = format!("#let y{thread} = (1 +");
+                for _ in 0..25 {
+                    let errors = pieces
+                        .world()
+                        .eval(&main_typ(&format!(
+                            "#let x = 1\n{line}"
+                        )))
+                        .output
+                        .expect_err("the source has an error");
+                    let location = errors[0]
+                        .location
+                        .as_ref()
+                        .expect("a location");
+                    assert_eq!(location.text, line);
+                }
+            });
+        }
+    });
+}
