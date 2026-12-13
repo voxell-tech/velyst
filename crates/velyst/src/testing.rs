@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use typst::layout::{Frame, FrameItem};
 
-/// Updates `app` until `done` holds, which a compile off the frame
-/// may take a few updates to bring about. Panics after ten seconds.
+/// Updates `app` until `done` returns true, since off-frame compiles
+/// can take several updates to finish. Panics after ten seconds.
 pub fn update_until(
     app: &mut App,
     mut done: impl FnMut(&mut App) -> bool,
@@ -23,7 +23,7 @@ pub fn update_until(
     }
 }
 
-/// The text in `frame`, its groups' included.
+/// The text in `frame`, including nested groups.
 pub fn text_of(frame: &Frame) -> String {
     frame
         .items()

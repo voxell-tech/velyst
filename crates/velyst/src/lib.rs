@@ -86,16 +86,16 @@ fn asset_base() -> std::path::PathBuf {
     }
 }
 
-/// Where Velyst evaluates sources and lays content out. Change the
-/// resource to switch.
+/// Where Velyst evaluates sources and lays out content. The resource
+/// can be changed at runtime.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum VelystCompile {
-    /// On Bevy's async compute threads, so a long compile never holds
-    /// up a frame; what it gives shows a frame or more later. In a
-    /// browser the tasks run between frames.
+    /// On Bevy's async compute task pool, so a slow compile does not
+    /// block the frame. Results appear one or more frames later. On
+    /// wasm, tasks run on the main thread between frames.
     #[default]
     OffFrame,
-    /// In the frame that asks for it, which waits for it.
+    /// Synchronously, in the frame that requests it.
     InFrame,
 }
 
@@ -110,9 +110,9 @@ pub enum VelystSet {
     Compile,
     /// Layout [`func::VelystContent`] and render into
     /// [`UiVelloScene`][bevy_vello::prelude::UiVelloScene] or
-    /// [`VelloScene2d`][bevy_vello::prelude::VelloScene2d]. Off the
-    /// frame ([`VelystCompile::OffFrame`]), this starts layouts and
-    /// shows those that have finished.
+    /// [`VelloScene2d`][bevy_vello::prelude::VelloScene2d]. With
+    /// [`VelystCompile::OffFrame`], this spawns layout tasks and
+    /// applies the results of finished ones.
     Layout,
     /// Post-layout hook for downstream systems.
     PostLayout,

@@ -6,30 +6,31 @@ use std::sync::Arc;
 use bevy_ecs::resource::Resource;
 use typst::foundations::Bytes;
 
-/// The files Typst reads: those handed over with
+/// The files Typst reads: files inserted with
 /// [`VelystFiles::insert`], then the filesystem.
 ///
-/// Paths are the ones Typst's files resolve to: under
-/// [`TypstRoot`](crate::TypstRoot) for a project's files, and under
-/// one of [`TypstPackages`](crate::TypstPackages)' folders for a
-/// package, which then counts as bundled or cached.
+/// Paths are those Typst file ids resolve to: under
+/// [`TypstRoot`](crate::TypstRoot) for project files, and under one of
+/// the [`TypstPackages`](crate::TypstPackages) directories for package
+/// files, so an inserted package counts as bundled or cached.
 ///
-/// A clone shares the files until either changes them.
+/// Clones share the inserted files until either is modified (copy on
+/// write).
 #[derive(Resource, Default, Clone)]
 pub struct VelystFiles {
     handed_over: Arc<BTreeMap<PathBuf, Bytes>>,
 }
 
 impl VelystFiles {
-    /// Puts `bytes` at `path`, over any file there, one on disk
-    /// included.
+    /// Inserts `bytes` at `path`, overriding any file there,
+    /// including one on disk.
     pub fn insert(&mut self, path: impl Into<PathBuf>, bytes: Bytes) {
         Arc::make_mut(&mut self.handed_over)
             .insert(path.into(), bytes);
     }
 
-    /// Takes back the file handed over at `path`. Returns whether
-    /// there was one.
+    /// Removes the file inserted at `path`. Returns whether there was
+    /// one.
     pub fn remove(&mut self, path: impl AsRef<Path>) -> bool {
         let path = path.as_ref();
         self.handed_over.contains_key(path)
@@ -57,8 +58,8 @@ impl VelystFiles {
         }
     }
 
-    /// Whether `path` is a folder: one holding handed-over files, or
-    /// one on disk where no file was handed over.
+    /// Whether `path` is a directory: one containing inserted files,
+    /// or a directory on disk with no file inserted at that path.
     pub fn is_dir(&self, path: impl AsRef<Path>) -> bool {
         let path = path.as_ref();
         // Paths order by component, so whatever is inside `path`

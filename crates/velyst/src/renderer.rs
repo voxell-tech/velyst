@@ -119,7 +119,7 @@ fn layout_ui_content(
     }
 }
 
-/// Shows the UI layouts finished off the frame.
+/// Applies the results of finished UI layout tasks.
 fn show_ui_layouts(
     world: VelystWorld,
     mut q_tasks: Query<
@@ -215,7 +215,7 @@ fn layout_world_content(
     }
 }
 
-/// Shows the world layouts finished off the frame.
+/// Applies the results of finished world layout tasks.
 fn show_world_layouts(
     world: VelystWorld,
     mut q_tasks: Query<(
@@ -267,9 +267,10 @@ fn show_world_frame(
     scene.0 = Some(frame);
 }
 
-/// An entity's layout running off the frame, and the one asked for
-/// meanwhile, which starts when it finishes. Waiting rather than
-/// starting over keeps content that changes every frame showing.
+/// An entity's in-flight layout task, and the latest layout requested
+/// while it runs, which is spawned when the task completes. Queueing
+/// instead of restarting lets content that changes every frame still
+/// be displayed.
 #[derive(Component, Default)]
 struct LayoutTask {
     running: Option<Task<Option<Frame>>>,
@@ -277,8 +278,8 @@ struct LayoutTask {
 }
 
 impl LayoutTask {
-    /// Lays `content` out in `region` now, giving its frame, or
-    /// starts laying it out off the frame.
+    /// Lays out `content` in `region` synchronously and returns the
+    /// frame, or spawns a layout task.
     fn lay_out(
         &mut self,
         world: &VelystWorld,
@@ -288,7 +289,7 @@ impl LayoutTask {
     ) -> Option<Frame> {
         match compile {
             VelystCompile::InFrame => {
-                // What a layout off the frame gives is older.
+                // An in-flight task's result would be stale.
                 *self = Self::default();
                 world.layout_frame(content, region)
             }
@@ -307,8 +308,8 @@ impl LayoutTask {
         }
     }
 
-    /// The frame of the layout finished since the last call, starting
-    /// the one asked for meanwhile.
+    /// The frame of a task completed since the last call. Spawns the
+    /// queued layout, if any.
     fn finished(&mut self, world: &VelystWorld) -> Option<Frame> {
         let frame = check_ready(self.running.as_mut()?)?;
         self.running = self.next.take().map(|(content, region)| {

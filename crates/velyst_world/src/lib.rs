@@ -1,10 +1,10 @@
-//! Velyst's Typst world: the files Typst reads, its fonts and
-//! packages, the clock, and compiling with diagnostics, on `bevy_ecs`
-//! and `bevy_app` alone. [`VelystWorldPlugin`] puts each piece in the
-//! app as a [`Resource`]; [`VelystWorld`] compiles with them in a
-//! system, [`TypstWorld`] with the same pieces borrowed from
-//! anywhere, and [`OwnedTypstWorld`] with them taken to another
-//! thread.
+//! Velyst's Typst world: file access, fonts, packages, the clock, and
+//! compilation with diagnostics, built on `bevy_ecs` and `bevy_app`
+//! only. [`VelystWorldPlugin`] inserts each part as a [`Resource`].
+//! [`VelystWorld`] compiles with those resources inside a system,
+//! [`TypstWorld`] compiles with borrowed references to them, and
+//! [`OwnedTypstWorld`] holds owned handles to them for compiling on
+//! another thread.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -45,18 +45,19 @@ pub use fonts::{FontSlot, TypstFonts};
 pub use packages::TypstPackages;
 pub use slots::TypstFileSlots;
 
-/// Puts the world's pieces in the app, keeping any already there, and
-/// keeps [`TypstDateTime`] at the current second.
+/// Inserts the world's resources, keeping any the app already has,
+/// and updates [`TypstDateTime`] once per second.
 pub struct VelystWorldPlugin {
-    /// The [`TypstRoot`] put in the app.
+    /// The [`TypstRoot`] to insert.
     pub root: PathBuf,
-    /// The [`TypstPackages`] put in the app.
+    /// The [`TypstPackages`] to insert.
     pub packages: TypstPackages,
 }
 
 impl Default for VelystWorldPlugin {
-    /// `assets/` as the root, with packages kept in
-    /// `assets/typst_packages/` and downloaded in debug builds.
+    /// Uses `assets/` as the root, caches packages in
+    /// `assets/typst_packages/`, and downloads missing packages in
+    /// debug builds.
     fn default() -> Self {
         let root = PathBuf::from("assets");
         Self {
@@ -89,18 +90,21 @@ impl Plugin for VelystWorldPlugin {
 
 fn follow_the_clock(mut date_time: ResMut<TypstDateTime>) {
     let now = Local::now();
-    // Typst's dates go down to the second; changing it only then
-    // keeps it unchanged for Bevy between seconds.
+    // Typst datetimes have one-second resolution. Updating only when
+    // the second changes avoids triggering change detection every
+    // frame.
     if now.timestamp() != date_time.timestamp() {
         date_time.0 = now;
     }
 }
 
-/// The folder a project's files (those not in a package) are in.
+/// The root directory of the project's files (files outside
+/// packages).
 #[derive(Resource, Deref, DerefMut, Debug, Clone)]
 pub struct TypstRoot(pub PathBuf);
 
-/// Typst's standard library, shared with compiles on other threads.
+/// Typst's standard library, reference counted so compiles on other
+/// threads share it.
 #[derive(Resource, Deref, DerefMut, Clone)]
 pub struct TypstLibrary(pub Arc<LazyHash<Library>>);
 
@@ -110,13 +114,13 @@ impl Default for TypstLibrary {
     }
 }
 
-/// The moment `datetime.today()` gives, the same for everything
-/// compiled together.
+/// The time `datetime.today()` returns. Every compile that reads this
+/// resource sees the same value.
 #[derive(Resource, Deref, DerefMut, Debug, Clone, Copy)]
 pub struct TypstDateTime(pub DateTime<Local>);
 
 impl Default for TypstDateTime {
-    /// Now.
+    /// The current local time.
     fn default() -> Self {
         Self(Local::now())
     }
@@ -134,8 +138,8 @@ pub struct VelystWorld<'w> {
 }
 
 impl VelystWorld<'_> {
-    /// The world these resources make, reading again the files read
-    /// before [`VelystFiles`] last changed.
+    /// A borrowed Typst world over these resources. Invalidates the
+    /// file cache if [`VelystFiles`] changed since the last compile.
     pub fn typst(&self) -> TypstWorld<'_> {
         self.file_slots.see_files(self.files.last_changed());
         TypstWorld {
@@ -149,9 +153,9 @@ impl VelystWorld<'_> {
         }
     }
 
-    /// The world these resources make, to compile with on another
-    /// thread, reading again the files read before [`VelystFiles`]
-    /// last changed.
+    /// An owned Typst world over these resources, for compiling on
+    /// another thread. Invalidates the file cache if [`VelystFiles`]
+    /// changed since the last compile.
     pub fn to_owned_world(&self) -> OwnedTypstWorld {
         self.file_slots.see_files(self.files.last_changed());
         OwnedTypstWorld {
@@ -180,9 +184,10 @@ impl VelystWorld<'_> {
     }
 }
 
-/// A Typst world that owns its pieces, to compile with on another
-/// thread. The pieces are shared with the resources it came from, so
-/// a file or font it reads is there for the app's later compiles.
+/// A Typst world that owns its resources, for compiling on another
+/// thread. Its library, fonts, files and file cache are reference
+/// counted handles to the app's resources, so files and fonts loaded
+/// through it stay cached for later compiles.
 #[derive(Clone)]
 pub struct OwnedTypstWorld {
     pub root: PathBuf,
@@ -217,8 +222,8 @@ fn log(diagnostics: &[Diagnostic]) {
     }
 }
 
-/// What a compile gives: its output or the errors that stopped it,
-/// and the diagnostics that didn't.
+/// The result of a compile: its output or the errors that stopped
+/// it, plus the diagnostics that did not.
 #[derive(Debug, Clone)]
 pub struct Compiled<T> {
     pub output: Result<T, Vec<Diagnostic>>,
@@ -226,7 +231,7 @@ pub struct Compiled<T> {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// A Typst world over borrowed pieces.
+/// A Typst world over borrowed resources.
 pub struct TypstWorld<'a> {
     pub root: &'a Path,
     pub library: &'a LazyHash<Library>,
@@ -275,8 +280,8 @@ impl TypstWorld<'_> {
             .ok()
     }
 
-    /// Evaluates `source` into a module. The world keeps `source` to
-    /// locate the diagnostics of later compiles in.
+    /// Evaluates `source` into a module. The world retains `source`
+    /// to locate diagnostics from later compiles.
     pub fn eval(&self, source: &Source) -> Compiled<Module> {
         self.slots.keep_evaluated(source.clone());
         let sources = Sources {
@@ -363,10 +368,10 @@ fn compiled<T>(
     }
 }
 
-/// A world's sources with others ahead of its files: the source being
-/// evaluated, which is its file's source here whatever another
-/// compile on another thread evaluates meanwhile, and, to locate a
-/// layout's diagnostics, the sources evaluated before.
+/// Source lookup that takes precedence over the world's files: the
+/// source being evaluated, which overrides its file even while a
+/// compile on another thread evaluates a different version, and, when
+/// locating a layout's diagnostics, the sources evaluated earlier.
 struct Sources<'w, 'p> {
     world: &'w TypstWorld<'p>,
     main: Option<&'w Source>,

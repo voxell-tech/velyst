@@ -10,8 +10,8 @@ use typst::utils::LazyHash;
 
 /// Searches for fonts.
 ///
-/// A clone shares the fonts loaded, by the app or by compiles on
-/// other threads, until either adds fonts.
+/// Clones share loaded fonts, whether the app or a compile on another
+/// thread loaded them, until either adds fonts (copy on write).
 #[derive(Resource, Debug, Clone)]
 pub struct TypstFonts {
     /// Metadata about all discovered fonts.

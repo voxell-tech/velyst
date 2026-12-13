@@ -29,9 +29,9 @@ impl Plugin for TypstAssetPlugin {
     }
 }
 
-/// The sources to evaluate, and those being evaluated off the frame.
-/// One batch is evaluated at a time, so a source's modules arrive in
-/// the order its changes did.
+/// Sources pending evaluation, and the batch being evaluated off the
+/// frame. Only one batch runs at a time, so a source's modules are
+/// applied in the order its changes occurred.
 #[derive(Resource, Default)]
 struct Evaluating {
     next: Vec<AssetId<VelystSource>>,
@@ -62,13 +62,14 @@ fn eval_source(
             AssetEvent::LoadedWithDependencies { .. } => {}
         }
     }
-    // Any loaded source may import a file handed over or taken back.
+    // Any loaded source may import a file that was inserted or
+    // removed.
     if world.files.is_changed() {
         evaluating.next = sources.ids().collect();
     }
 
     let mut keep = |id, module: Option<Module>| {
-        // A source dropped while it was evaluated stays dropped.
+        // Skip sources removed while they were being evaluated.
         if let Some(module) = module
             && sources.contains(id)
         {
@@ -123,14 +124,15 @@ pub struct VelystSourceEvaluated(pub AssetId<VelystSource>);
 #[derive(Resource, Default, Deref, DerefMut)]
 pub struct VelystModules(HashMap<AssetId<VelystSource>, Module>);
 
-/// A Typst [`Source`]: a `.typ` file loaded as an asset, or one an
-/// app writes while it runs ([`VelystSource::new`]).
+/// A Typst [`Source`]: a `.typ` file loaded as an asset, or one
+/// created at runtime ([`VelystSource::new`]).
 #[derive(Asset, TypePath, Deref)]
 pub struct VelystSource(pub(super) Source);
 
 impl VelystSource {
-    /// The source `text` at `path` in the project, as a loaded file
-    /// would be: a plain relative path such as `typst/ui.typ`.
+    /// A source with `text` at `path` in the project, identified the
+    /// same way as a loaded file. `path` is a plain relative path
+    /// such as `typst/ui.typ`.
     pub fn new(
         path: impl AsRef<Path>,
         text: impl Into<String>,
@@ -145,9 +147,9 @@ impl VelystSource {
         Ok(Self(Source::new(id, text.into())))
     }
 
-    /// Replaces the text. Changed through
+    /// Replaces the text. When modified through
     /// [`Assets::get_mut`](bevy::asset::Assets::get_mut), the source is
-    /// evaluated again and the functions from it compile again.
+    /// re-evaluated and functions from it are recompiled.
     pub fn set_text(&mut self, text: &str) {
         self.0.replace(text);
     }
@@ -181,11 +183,11 @@ impl AssetLoader for VelystSourceLoader {
 
 /// The Typst path of an asset: its components joined with `/`.
 ///
-/// Splitting by components follows the platform's separators, so a
-/// Windows path such as `typst\ui.typ` (as the file watcher reports
-/// it on hot reload) gives `typst/ui.typ`, the same path as the first
-/// load. Elsewhere a backslash stays part of the name, and Typst
-/// rejects it. The asset source and label are not part of the path.
+/// Components are split on the platform's separators, so a Windows
+/// path such as `typst\ui.typ` (as the file watcher reports it on hot
+/// reload) maps to `typst/ui.typ`, matching the path from the initial
+/// load. On other platforms a backslash is part of the file name, and
+/// Typst rejects it. The asset source and label are excluded.
 fn typst_path(path: &Path) -> io::Result<String> {
     let invalid = |msg: &str| {
         io::Error::new(
