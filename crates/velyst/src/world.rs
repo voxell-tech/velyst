@@ -346,7 +346,7 @@ impl FileSlot {
             files,
             || system_path(files, project_root, self.id, download),
             |data, prev| {
-                let text = decode_utf8(&data)?;
+                let text = decode_utf8(data.as_slice())?;
                 if let Some(mut prev) = prev {
                     prev.replace(text);
                     Ok(prev)
@@ -367,7 +367,7 @@ impl FileSlot {
         self.file.get_or_init(
             files,
             || system_path(files, project_root, self.id, download),
-            |data, _| Ok(Bytes::new(data)),
+            |data, _| Ok(data),
         )
     }
 
@@ -409,7 +409,7 @@ impl<T: Clone> SlotCell<T> {
         &mut self,
         files: &VelystFiles,
         path: impl FnOnce() -> FileResult<PathBuf>,
-        f: impl FnOnce(Vec<u8>, Option<T>) -> FileResult<T>,
+        f: impl FnOnce(Bytes, Option<T>) -> FileResult<T>,
     ) -> FileResult<T> {
         // If we accessed the file already in this compilation,
         // retrieve it.
@@ -569,7 +569,7 @@ fn download_package(
 }
 
 /// Read a file.
-fn read(files: &VelystFiles, path: &Path) -> FileResult<Vec<u8>> {
+fn read(files: &VelystFiles, path: &Path) -> FileResult<Bytes> {
     if files.is_dir(path) {
         Err(FileError::IsDirectory)
     } else {
@@ -640,9 +640,9 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, VelystWorldPlugin));
         let root = app.world().resource::<TypstRoot>().0.clone();
-        app.world().resource::<VelystFiles>().insert(
+        app.world_mut().resource_mut::<VelystFiles>().insert(
             root.join("lib.typ"),
-            b"#let answer = 42".to_vec(),
+            Bytes::new(b"#let answer = 42"),
         );
 
         let module = app
@@ -675,15 +675,16 @@ mod tests {
             .resource::<TypstPackageDownload>()
             .cache_dir
             .join("preview/handed/0.1.0");
-        let files = app.world().resource::<VelystFiles>();
+        let mut files = app.world_mut().resource_mut::<VelystFiles>();
         files.insert(
             cache.join("typst.toml"),
-            b"[package]\nname = \"handed\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n"
-                .to_vec(),
+            Bytes::new(
+                b"[package]\nname = \"handed\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n",
+            ),
         );
         files.insert(
             cache.join("lib.typ"),
-            b"#let greeting = [hi]".to_vec(),
+            Bytes::new(b"#let greeting = [hi]"),
         );
 
         let module = app

@@ -26,7 +26,6 @@ fn eval_source(
     mut evr_asset_event: MessageReader<AssetEvent<VelystSource>>,
     mut modules: ResMut<VelystModules>,
     sources: Res<Assets<VelystSource>>,
-    mut files_seen: Local<u64>,
 ) {
     let mut changed = Vec::new();
     for asset_event in evr_asset_event.read() {
@@ -44,18 +43,14 @@ fn eval_source(
             AssetEvent::LoadedWithDependencies { .. } => {}
         }
     }
-    // A file handed over or taken back can change what any loaded
-    // source imports, so then every one is evaluated again.
-    let files_changed = *files_seen != world.files.changes();
-    *files_seen = world.files.changes();
-    if files_changed {
+    // Any loaded source may import a file handed over or taken back.
+    if world.files.is_changed() {
         changed = sources.ids().collect();
     }
     if changed.is_empty() {
         return;
     }
 
-    // What was read for the last compilation may be out of date.
     for slot in world.file_slots.lock().unwrap().values_mut() {
         slot.reset()
     }
@@ -147,6 +142,8 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use typst::foundations::Bytes;
+
     use crate::world::files::VelystFiles;
     use crate::world::{TypstRoot, VelystWorldPlugin};
 
@@ -182,9 +179,9 @@ mod tests {
         );
 
         let root = app.world().resource::<TypstRoot>().to_path_buf();
-        app.world().resource::<VelystFiles>().insert(
+        app.world_mut().resource_mut::<VelystFiles>().insert(
             root.join("lib.typ"),
-            b"#let answer = 42".to_vec(),
+            Bytes::new(b"#let answer = 42"),
         );
         app.update();
         let modules = app.world().resource::<VelystModules>();

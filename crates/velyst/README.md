@@ -79,25 +79,29 @@ Velyst is also compatible with `bevy_ui` interactions.
 
 ## Files, and the web
 
-Typst reads its imports, packages and other files through `VelystFiles`.
-Files handed to it come first; after them, the filesystem. A browser has
-no filesystem, so there an app hands over what Typst will read (fetched,
-or built into the binary), and the fonts it uses:
+Typst reads its imports, packages and other files through `VelystFiles`:
+the files handed to it, then the filesystem. A browser has no
+filesystem, so there an app hands over what Typst reads, and the fonts
+it uses:
 
 ```rust,ignore
 use velyst::prelude::*;
 use velyst::typst::foundations::Bytes;
 use velyst::world::TypstRoot;
 
-fn hand_over(files: Res<VelystFiles>, mut fonts: ResMut<TypstFonts>, root: Res<TypstRoot>) {
-    files.insert(root.join("typst/lib.typ"), include_bytes!("lib.typ").as_slice());
+fn hand_over(
+    root: Res<TypstRoot>,
+    mut files: ResMut<VelystFiles>,
+    mut fonts: ResMut<TypstFonts>,
+) {
+    files.insert(root.join("typst/lib.typ"), Bytes::new(include_bytes!("lib.typ")));
     fonts.add_bytes(Bytes::new(include_bytes!("Inter.ttf")));
 }
 ```
 
-A package handed over under the package cache folder
-(`TypstPackageDownload::cache_dir`) imports as if it had been downloaded.
-Handing over or taking back a file evaluates the loaded sources again.
+A package handed over under `TypstPackageDownload::cache_dir` imports
+without a download. Handing over or taking back a file evaluates the
+loaded sources again.
 
 ## Join the community!
 
