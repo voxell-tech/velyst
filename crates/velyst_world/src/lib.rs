@@ -368,15 +368,11 @@ impl typst::World for TypstWorld<'_> {
     }
 
     fn source(&self, id: FileId) -> FileResult<Source> {
-        self.slots.with(id, |slot| {
-            slot.source(self.files, self.root, self.packages)
-        })
+        self.slots.source(id, self.files, self.root, self.packages)
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
-        self.slots.with(id, |slot| {
-            slot.file(self.files, self.root, self.packages)
-        })
+        self.slots.file(id, self.files, self.root, self.packages)
     }
 
     fn font(&self, index: usize) -> Option<Font> {
