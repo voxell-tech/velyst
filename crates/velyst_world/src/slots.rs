@@ -15,9 +15,9 @@ use crate::{TypstPackageDownload, VelystFiles};
 /// What has been read for each file. In the first compile after
 /// [`TypstFileSlots::reset`], each file is read again and its source
 /// updated if it changed.
-// Typst reads files through `&self`.
 #[derive(Resource, Default)]
 pub struct TypstFileSlots {
+    // Typst reads files through `&self`.
     slots: Mutex<HashMap<FileId, FileSlot>>,
     /// When [`VelystFiles`] had last changed as of the last compile.
     files_seen: Mutex<Option<Tick>>,
