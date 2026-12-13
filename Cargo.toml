@@ -20,8 +20,10 @@ kanva_typst = { path = "crates/kanva_typst", version = "0.1.0" }
 
 # Bevy dependencies
 bevy = { version = "0.20", default-features = false }
-# Resources and system params without the rest of Bevy, for velyst_world.
+# Resources, system params and a plugin without the rest of Bevy, for
+# velyst_world.
 bevy_ecs = { version = "0.20", default-features = false, features = ["std"] }
+bevy_app = { version = "0.20", default-features = false, features = ["std"] }
 bevy_derive = "0.20"
 bevy_vello = "0.15"
 # Imaging dependencies

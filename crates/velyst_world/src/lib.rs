@@ -1,15 +1,17 @@
 //! Velyst's Typst world: the files Typst reads, its fonts and
 //! packages, the clock, and compiling with diagnostics, on `bevy_ecs`
-//! alone. Each piece is a [`Resource`]; [`VelystWorld`] compiles with
-//! them in a system, and [`TypstWorld`] with the same pieces borrowed
-//! from anywhere, a worker thread's for example.
+//! and `bevy_app` alone. [`VelystWorldPlugin`] puts each piece in the
+//! app as a [`Resource`]; [`VelystWorld`] compiles with them in a
+//! system, and [`TypstWorld`] with the same pieces borrowed from
+//! anywhere, a worker thread's for example.
 
 use std::path::{Path, PathBuf};
 
+use bevy_app::{App, Plugin, Update};
 use bevy_derive::{Deref, DerefMut};
 use bevy_ecs::change_detection::DetectChanges;
 use bevy_ecs::resource::Resource;
-use bevy_ecs::system::{Res, SystemParam};
+use bevy_ecs::system::{Res, ResMut, SystemParam};
 use chrono::{DateTime, Datelike, Local, Timelike};
 use typst::comemo::Track;
 use typst::diag::{
@@ -37,6 +39,56 @@ pub use files::VelystFiles;
 pub use fonts::{FontSlot, TypstFonts};
 pub use packages::TypstPackageDownload;
 pub use slots::TypstFileSlots;
+
+/// Puts the world's pieces in the app, keeping any already there, and
+/// keeps [`TypstDateTime`] at the current second.
+pub struct VelystWorldPlugin {
+    /// The [`TypstRoot`] put in the app.
+    pub root: PathBuf,
+    /// The [`TypstPackageDownload`] put in the app.
+    pub packages: TypstPackageDownload,
+}
+
+impl Default for VelystWorldPlugin {
+    /// `assets/` as the root, with packages kept in
+    /// `assets/typst_packages/` and downloaded in debug builds.
+    fn default() -> Self {
+        let root = PathBuf::from("assets");
+        Self {
+            packages: TypstPackageDownload {
+                enabled: cfg!(debug_assertions),
+                cache_dir: root.join("typst_packages"),
+            },
+            root,
+        }
+    }
+}
+
+impl Plugin for VelystWorldPlugin {
+    fn build(&self, app: &mut App) {
+        if !app.world().contains_resource::<TypstRoot>() {
+            app.insert_resource(TypstRoot(self.root.clone()));
+        }
+        if !app.world().contains_resource::<TypstPackageDownload>() {
+            app.insert_resource(self.packages.clone());
+        }
+        app.init_resource::<TypstLibrary>()
+            .init_resource::<TypstFonts>()
+            .init_resource::<VelystFiles>()
+            .init_resource::<TypstDateTime>()
+            .init_resource::<TypstFileSlots>()
+            .add_systems(Update, follow_the_clock);
+    }
+}
+
+fn follow_the_clock(mut date_time: ResMut<TypstDateTime>) {
+    let now = Local::now();
+    // Typst's dates go down to the second; changing it only then
+    // keeps it unchanged for Bevy between seconds.
+    if now.timestamp() != date_time.timestamp() {
+        date_time.0 = now;
+    }
+}
 
 /// The folder a project's files (those not in a package) are in.
 #[derive(Resource, Deref, DerefMut, Debug, Clone)]

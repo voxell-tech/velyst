@@ -151,10 +151,11 @@ mod tests {
 
     use bevy::ecs::system::RunSystemOnce;
     use typst::layout::{Abs, Axes, Frame, FrameItem, Region, Size};
-    use velyst_world::{TypstRoot, VelystFiles, VelystWorld};
+    use velyst_world::{
+        TypstRoot, VelystFiles, VelystWorld, VelystWorldPlugin,
+    };
 
     use crate::func::{TypstFuncAppExt, VelystContent, VelystFunc};
-    use crate::world::VelystWorldPlugin;
 
     crate::typst_func!("main", struct MainFunc {});
 
@@ -164,7 +165,7 @@ mod tests {
         app.add_plugins((
             MinimalPlugins,
             AssetPlugin::default(),
-            VelystWorldPlugin,
+            VelystWorldPlugin::default(),
             TypstAssetPlugin,
         ))
         .register_typst_func::<MainFunc>();
@@ -243,7 +244,7 @@ mod tests {
         app.add_plugins((
             MinimalPlugins,
             AssetPlugin::default(),
-            VelystWorldPlugin,
+            VelystWorldPlugin::default(),
             TypstAssetPlugin,
         ));
         let main = Source::new(

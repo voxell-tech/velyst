@@ -1,6 +1,6 @@
 [package]
 name = "velyst_world"
-description = "Velyst's Typst world: files, fonts, packages, the clock, and compiling with diagnostics, on bevy_ecs alone."
+description = "Velyst's Typst world: files, fonts, packages, the clock, and compiling with diagnostics, on bevy_ecs and bevy_app alone."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 bevy_ecs = { workspace = true }
+bevy_app = { workspace = true }
 bevy_derive = { workspace = true }
 typst = { workspace = true }
 typst-eval = { workspace = true }
