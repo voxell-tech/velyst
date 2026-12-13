@@ -77,32 +77,6 @@ Velyst is also compatible with `bevy_ui` interactions.
 
 *Associated example [here](./examples/game_ui.rs)!*
 
-## Files, and the web
-
-Typst reads its imports, packages and other files through `VelystFiles`:
-the files handed to it, then the filesystem. A browser has no
-filesystem, so there an app hands over what Typst reads, and the fonts
-it uses:
-
-```rust,ignore
-use velyst::prelude::*;
-use velyst::typst::foundations::Bytes;
-use velyst::world::TypstRoot;
-
-fn hand_over(
-    root: Res<TypstRoot>,
-    mut files: ResMut<VelystFiles>,
-    mut fonts: ResMut<TypstFonts>,
-) {
-    files.insert(root.join("typst/lib.typ"), Bytes::new(include_bytes!("lib.typ")));
-    fonts.add_bytes(Bytes::new(include_bytes!("Inter.ttf")));
-}
-```
-
-A package handed over under `TypstPackageDownload::cache_dir` imports
-without a download. Handing over or taking back a file evaluates the
-loaded sources again.
-
 ## Join the community!
 
 You can join us on the [Voxell discord server](https://discord.gg/Mhnyp6VYEQ).

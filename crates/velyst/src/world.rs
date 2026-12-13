@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use bevy::ecs::change_detection::Tick;
 use bevy::ecs::system::SystemParam;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -107,7 +108,12 @@ pub type FileSlots = HashMap<FileId, FileSlot>;
 
 /// A [`Mutex`] holder of [`FileSlots`].
 #[derive(Resource, Default, Deref, DerefMut)]
-pub struct TypstFileSlots(Mutex<FileSlots>);
+pub struct TypstFileSlots {
+    #[deref]
+    slots: Mutex<FileSlots>,
+    /// When [`VelystFiles`] had last changed as of the last compile.
+    files_seen: Mutex<Option<Tick>>,
+}
 
 /// Controls whether typst packages can be downloaded from the
 /// internet, and where they are cached locally.
@@ -146,6 +152,7 @@ pub struct VelystWorld<'w> {
 
 impl VelystWorld<'_> {
     pub fn eval_source(&self, source: &Source) -> Option<Module> {
+        self.see_files();
         // Typst world
         let world: &dyn typst::World = self;
         let mut sink = Sink::new();
@@ -184,6 +191,7 @@ impl VelystWorld<'_> {
         content: &Content,
         region: Region,
     ) -> Option<Frame> {
+        self.see_files();
         let world: &dyn typst::World = self;
         let styles = StyleChain::new(&world.library().styles);
 
@@ -240,6 +248,19 @@ impl VelystWorld<'_> {
                 }
 
                 None
+            }
+        }
+    }
+
+    /// Lets this compile read again the files read before
+    /// [`VelystFiles`] last changed.
+    fn see_files(&self) {
+        let changed = self.files.last_changed();
+        let mut seen = self.file_slots.files_seen.lock().unwrap();
+        if *seen != Some(changed) {
+            *seen = Some(changed);
+            for slot in self.file_slots.lock().unwrap().values_mut() {
+                slot.reset();
             }
         }
     }
@@ -661,6 +682,36 @@ mod tests {
             .unwrap()
             .expect("the source evaluates");
         assert!(module.scope().get("answer").is_some());
+    }
+
+    #[test]
+    fn a_compile_reads_a_file_handed_over_after_the_last_one() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, VelystWorldPlugin));
+        let main = || {
+            Source::new(
+                FileId::new(RootedPath::new(
+                    VirtualRoot::Project,
+                    VirtualPath::new("main.typ").unwrap(),
+                )),
+                r#"#import "lib.typ": answer"#.into(),
+            )
+        };
+        let evaluates = |app: &mut App| {
+            app.world_mut()
+                .run_system_once(move |world: VelystWorld| {
+                    world.eval_source(&main()).is_some()
+                })
+                .unwrap()
+        };
+        assert!(!evaluates(&mut app), "lib.typ isn't there yet");
+
+        let root = app.world().resource::<TypstRoot>().0.clone();
+        app.world_mut().resource_mut::<VelystFiles>().insert(
+            root.join("lib.typ"),
+            Bytes::new(b"#let answer = 42"),
+        );
+        assert!(evaluates(&mut app));
     }
 
     #[test]
