@@ -42,8 +42,8 @@ pub mod prelude {
 /// Primary data is write-once at build time. Per-field overrides are
 /// stored in [`PathMods`] and [`GroupMods`] and reset via
 /// [`Self::clear_mods`]. Each field map is keyed by path or group
-/// index; absent = keep stored value. For optional-target fields
-/// (`fill`, `stroke`, `clip`), `None` clears the field.
+/// index; absent = retain the stored value. For optional-target
+/// fields (`fill`, `stroke`, `clip`), `None` clears the field.
 #[derive(Default, Debug, Clone)]
 pub struct Kanva {
     commands: Vec<Command>,
@@ -60,7 +60,7 @@ pub struct Kanva {
     strokes: Vec<KanvaStroke>,
     index: HashMap<Box<str>, NodeIndex>,
     /// Every labeled node in build order, repeated labels included.
-    /// The index keeps only the last node of each label.
+    /// The index retains only the last node of each label.
     ordered: Vec<(Box<str>, NodeIndex)>,
     /// Per-path field overrides.
     pub path_mods: PathMods,

@@ -84,11 +84,11 @@ impl Plugin for VelystWorldPlugin {
             .init_resource::<VelystFiles>()
             .init_resource::<TypstDateTime>()
             .init_resource::<TypstFileSlots>()
-            .add_systems(Update, follow_the_clock);
+            .add_systems(Update, update_date_time);
     }
 }
 
-fn follow_the_clock(mut date_time: ResMut<TypstDateTime>) {
+fn update_date_time(mut date_time: ResMut<TypstDateTime>) {
     let now = Local::now();
     // Typst datetimes have one-second resolution. Updating only when
     // the second changes avoids triggering change detection every
@@ -141,7 +141,8 @@ impl VelystWorld<'_> {
     /// A borrowed Typst world over these resources. Invalidates the
     /// file cache if [`VelystFiles`] changed since the last compile.
     pub fn typst(&self) -> TypstWorld<'_> {
-        self.file_slots.see_files(self.files.last_changed());
+        self.file_slots
+            .reset_if_files_changed(self.files.last_changed());
         TypstWorld {
             root: &self.root,
             library: &self.library,
@@ -157,7 +158,8 @@ impl VelystWorld<'_> {
     /// another thread. Invalidates the file cache if [`VelystFiles`]
     /// changed since the last compile.
     pub fn to_owned_world(&self) -> OwnedTypstWorld {
-        self.file_slots.see_files(self.files.last_changed());
+        self.file_slots
+            .reset_if_files_changed(self.files.last_changed());
         OwnedTypstWorld {
             root: self.root.to_path_buf(),
             library: self.library.clone(),
@@ -283,8 +285,8 @@ impl TypstWorld<'_> {
     /// Evaluates `source` into a module. The world retains `source`
     /// to locate diagnostics from later compiles.
     pub fn eval(&self, source: &Source) -> Compiled<Module> {
-        self.slots.keep_evaluated(source.clone());
-        let sources = Sources {
+        self.slots.retain_evaluated(source.clone());
+        let sources = SourceOverrides {
             world: self,
             main: Some(source),
             evaluated: false,
@@ -313,8 +315,8 @@ impl TypstWorld<'_> {
         let traced = Traced::default();
         let mut sink = Sink::new();
 
-        // Relayout until all introspections stabilize.
-        // If that doesn't happen within five attempts, we give up.
+        // Relayout until all introspections stabilize, for at most
+        // five attempts.
         // TODO: Implement the loop to support counter & states.
         let output = {
             // Clear delayed errors.
@@ -342,7 +344,7 @@ impl TypstWorld<'_> {
 
         let mut diagnostics = sink.delayed();
         diagnostics.extend(sink.warnings());
-        let sources = Sources {
+        let sources = SourceOverrides {
             world: self,
             main: None,
             evaluated: true,
@@ -372,13 +374,13 @@ fn compiled<T>(
 /// source being evaluated, which overrides its file even while a
 /// compile on another thread evaluates a different version, and, when
 /// locating a layout's diagnostics, the sources evaluated earlier.
-struct Sources<'w, 'p> {
+struct SourceOverrides<'w, 'p> {
     world: &'w TypstWorld<'p>,
     main: Option<&'w Source>,
     evaluated: bool,
 }
 
-impl typst::World for Sources<'_, '_> {
+impl typst::World for SourceOverrides<'_, '_> {
     fn library(&self) -> &LazyHash<Library> {
         self.world.library()
     }

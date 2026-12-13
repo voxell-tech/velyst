@@ -35,7 +35,7 @@ impl TypstFileSlots {
 
     /// Resets the slots if [`VelystFiles`] changed at
     /// `files_changed`, after the last compile observed it.
-    pub(crate) fn see_files(&self, files_changed: Tick) {
+    pub(crate) fn reset_if_files_changed(&self, files_changed: Tick) {
         let mut seen = self.files_seen.lock().unwrap();
         if *seen != Some(files_changed) {
             *seen = Some(files_changed);
@@ -45,13 +45,13 @@ impl TypstFileSlots {
 
     /// Retains `source`, as evaluated, for locating diagnostics from
     /// later compiles. Imports of its file still read the file.
-    pub(crate) fn keep_evaluated(&self, source: Source) {
+    pub(crate) fn retain_evaluated(&self, source: Source) {
         let id = source.id();
-        self.slot(id, |slot| slot.evaluated = Some(source));
+        self.with_slot(id, |slot| slot.evaluated = Some(source));
     }
 
     pub(crate) fn evaluated(&self, id: FileId) -> Option<Source> {
-        self.slot(id, |slot| slot.evaluated.clone())
+        self.with_slot(id, |slot| slot.evaluated.clone())
     }
 
     /// The source of `id`'s file.
@@ -63,14 +63,14 @@ impl TypstFileSlots {
         packages: &TypstPackages,
     ) -> FileResult<Source> {
         let version = files.version();
-        let known =
-            self.slot(id, |slot| slot.source.read_now(version));
-        if let Some(source) = known {
+        let cached =
+            self.with_slot(id, |slot| slot.source.cached(version));
+        if let Some(source) = cached {
             return source;
         }
         let read = read_file(files, project_root, id, packages);
-        self.slot(id, |slot| {
-            slot.source.keep(read, version, |data, prev| {
+        self.with_slot(id, |slot| {
+            slot.source.store(read, version, |data, prev| {
                 let text = decode_utf8(data.as_slice())?;
                 if let Some(mut prev) = prev {
                     prev.replace(text);
@@ -92,19 +92,19 @@ impl TypstFileSlots {
     ) -> FileResult<Bytes> {
         let version = files.version();
         if let Some(bytes) =
-            self.slot(id, |slot| slot.file.read_now(version))
+            self.with_slot(id, |slot| slot.file.cached(version))
         {
             return bytes;
         }
         let read = read_file(files, project_root, id, packages);
-        self.slot(id, |slot| {
-            slot.file.keep(read, version, |data, _| Ok(data))
+        self.with_slot(id, |slot| {
+            slot.file.store(read, version, |data, _| Ok(data))
         })
     }
 
     /// Runs `f` on `id`'s slot, holding the lock only while `f` runs
     /// so compiles on other threads can read files concurrently.
-    fn slot<T>(
+    fn with_slot<T>(
         &self,
         id: FileId,
         f: impl FnOnce(&mut FileSlot) -> T,
@@ -160,7 +160,7 @@ impl<T: Clone> SlotCell<T> {
 
     /// The cached data, if the file has been read since the last
     /// reset from [`VelystFiles`] at `files_version`.
-    fn read_now(&self, files_version: u64) -> Option<FileResult<T>> {
+    fn cached(&self, files_version: u64) -> Option<FileResult<T>> {
         (self.read && self.files_version == files_version)
             .then(|| self.data.clone())
             .flatten()
@@ -173,13 +173,13 @@ impl<T: Clone> SlotCell<T> {
     /// result is kept, so every compile until the next reset sees one
     /// version of the file. A read from an older version than the
     /// cached one is returned without being stored.
-    fn keep(
+    fn store(
         &mut self,
         read: FileResult<Bytes>,
         files_version: u64,
         make: impl FnOnce(Bytes, Option<T>) -> FileResult<T>,
     ) -> FileResult<T> {
-        if let Some(kept) = self.read_now(files_version) {
+        if let Some(kept) = self.cached(files_version) {
             return kept;
         }
         if self.read && files_version < self.files_version {
@@ -256,9 +256,9 @@ mod tests {
 
     /// Stores `text` as the file's bytes and returns the bytes `cell`
     /// holds.
-    fn keep(cell: &mut SlotCell<Bytes>, text: &str) -> Vec<u8> {
+    fn store(cell: &mut SlotCell<Bytes>, text: &str) -> Vec<u8> {
         let read = Ok(Bytes::new(text.as_bytes().to_vec()));
-        cell.keep(read, 0, |data, _| Ok(data)).unwrap().to_vec()
+        cell.store(read, 0, |data, _| Ok(data)).unwrap().to_vec()
     }
 
     #[test]
@@ -267,11 +267,11 @@ mod tests {
 
         // Two threads read the file before either stored it, and the
         // file changed in between.
-        assert_eq!(keep(&mut cell, "old"), b"old");
-        assert_eq!(keep(&mut cell, "new"), b"old");
+        assert_eq!(store(&mut cell, "old"), b"old");
+        assert_eq!(store(&mut cell, "new"), b"old");
 
         cell.reset();
-        assert_eq!(keep(&mut cell, "new"), b"new");
+        assert_eq!(store(&mut cell, "new"), b"new");
     }
 
     #[test]

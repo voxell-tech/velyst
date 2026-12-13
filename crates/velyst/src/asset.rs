@@ -23,7 +23,7 @@ impl Plugin for TypstAssetPlugin {
             .init_asset_loader::<VelystSourceLoader>()
             .init_resource::<VelystModules>()
             .init_resource::<VelystCompile>()
-            .init_resource::<Evaluating>()
+            .init_resource::<EvalQueue>()
             .add_message::<VelystSourceEvaluated>()
             .add_systems(PreUpdate, eval_source);
     }
@@ -33,8 +33,8 @@ impl Plugin for TypstAssetPlugin {
 /// asynchronously. Only one batch runs at a time, so a source's
 /// modules are applied in the order its changes occurred.
 #[derive(Resource, Default)]
-struct Evaluating {
-    next: Vec<AssetId<VelystSource>>,
+struct EvalQueue {
+    pending: Vec<AssetId<VelystSource>>,
     running: Option<(Vec<AssetId<VelystSource>>, EvalTask)>,
 }
 
@@ -43,7 +43,7 @@ type EvalTask = Task<Vec<(AssetId<VelystSource>, Option<Module>)>>;
 fn eval_source(
     world: VelystWorld,
     compile: Res<VelystCompile>,
-    mut evaluating: ResMut<Evaluating>,
+    mut queue: ResMut<EvalQueue>,
     mut evr_asset_event: MessageReader<AssetEvent<VelystSource>>,
     mut modules: ResMut<VelystModules>,
     sources: Res<Assets<VelystSource>>,
@@ -53,8 +53,8 @@ fn eval_source(
         match asset_event {
             AssetEvent::Added { id }
             | AssetEvent::Modified { id } => {
-                if !evaluating.next.contains(id) {
-                    evaluating.next.push(*id);
+                if !queue.pending.contains(id) {
+                    queue.pending.push(*id);
                 }
             }
             AssetEvent::Removed { id }
@@ -67,10 +67,10 @@ fn eval_source(
     // Any loaded source may import a file that was inserted or
     // removed.
     if world.files.is_changed() {
-        evaluating.next = sources.ids().collect();
+        queue.pending = sources.ids().collect();
     }
 
-    let mut keep = |id, module: Option<Module>| {
+    let mut apply = |id, module: Option<Module>| {
         // Skip sources removed while they were being evaluated.
         if let Some(module) = module
             && sources.contains(id)
@@ -79,32 +79,32 @@ fn eval_source(
             evaluated.write(VelystSourceEvaluated(id));
         }
     };
-    if let Some((ids, task)) = &mut evaluating.running {
+    if let Some((ids, task)) = &mut queue.running {
         if let Some(batch) = check_ready(task) {
-            evaluating.running = None;
+            queue.running = None;
             for (id, module) in batch {
-                keep(id, module);
+                apply(id, module);
             }
         } else if *compile == VelystCompile::Synchronous {
             // Cancels the batch and evaluates its sources below,
             // ahead of those queued after it.
             let mut next = mem::take(ids);
-            evaluating.running = None;
-            for id in mem::take(&mut evaluating.next) {
+            queue.running = None;
+            for id in mem::take(&mut queue.pending) {
                 if !next.contains(&id) {
                     next.push(id);
                 }
             }
-            evaluating.next = next;
+            queue.pending = next;
         } else {
             return;
         }
     }
-    if evaluating.next.is_empty() {
+    if queue.pending.is_empty() {
         return;
     }
 
-    let batch = mem::take(&mut evaluating.next)
+    let batch = mem::take(&mut queue.pending)
         .into_iter()
         .filter_map(|id| Some((id, sources.get(id)?.0.clone())))
         .collect::<Vec<_>>();
@@ -112,7 +112,7 @@ fn eval_source(
     match *compile {
         VelystCompile::Synchronous => {
             for (id, source) in batch {
-                keep(id, world.eval_source(&source));
+                apply(id, world.eval_source(&source));
             }
         }
         VelystCompile::Asynchronous => {
@@ -128,7 +128,7 @@ fn eval_source(
                         })
                         .collect()
                 });
-            evaluating.running = Some((ids, task));
+            queue.running = Some((ids, task));
         }
     }
 }
@@ -244,7 +244,7 @@ mod tests {
     crate::typst_func!("main", struct MainFunc {});
 
     #[test]
-    fn a_function_shows_what_a_changed_import_gives() {
+    fn a_function_shows_a_changed_import() {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -254,7 +254,7 @@ mod tests {
         ))
         .register_typst_func::<MainFunc>();
         let root = app.world().resource::<TypstRoot>().to_path_buf();
-        let hand_over = |app: &mut App, label: &str| {
+        let insert_lib = |app: &mut App, label: &str| {
             app.world_mut().resource_mut::<VelystFiles>().insert(
                 root.join("lib.typ"),
                 Bytes::new(
@@ -262,7 +262,7 @@ mod tests {
                 ),
             );
         };
-        hand_over(&mut app, "old");
+        insert_lib(&mut app, "old");
         let main = Source::new(
             FileId::new(RootedPath::new(
                 typst::syntax::VirtualRoot::Project,
@@ -285,7 +285,7 @@ mod tests {
             laid_out_text(app, shown) == "old"
         });
 
-        hand_over(&mut app, "new");
+        insert_lib(&mut app, "new");
         update_until(&mut app, |app| {
             laid_out_text(app, shown) == "new"
         });
@@ -354,7 +354,7 @@ mod tests {
     }
 
     #[test]
-    fn a_source_is_evaluated_again_once_its_import_is_handed_over() {
+    fn a_source_is_reevaluated_once_its_import_is_inserted() {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -377,8 +377,8 @@ mod tests {
         let id = handle.id();
         app.update();
         update_until(&mut app, |app| {
-            let evaluating = app.world().resource::<Evaluating>();
-            evaluating.running.is_none() && evaluating.next.is_empty()
+            let queue = app.world().resource::<EvalQueue>();
+            queue.running.is_none() && queue.pending.is_empty()
         });
         assert!(
             !app.world()
@@ -425,8 +425,8 @@ mod tests {
         app.update();
         app.update();
         assert!(
-            app.world().resource::<Evaluating>().running.is_some(),
-            "evaluating the slow source"
+            app.world().resource::<EvalQueue>().running.is_some(),
+            "queue the slow source"
         );
 
         app.insert_resource(VelystCompile::Synchronous);
@@ -439,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn forward_slashes_are_kept() {
+    fn forward_slashes_are_preserved() {
         let path = Path::new("typst/client/in_lobby.typ");
         assert_eq!(
             typst_path(path).unwrap(),

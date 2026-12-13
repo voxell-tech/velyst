@@ -108,7 +108,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_holds_what_is_handed_over_inside_it() {
+    fn a_directory_contains_its_inserted_files() {
         let mut files = VelystFiles::default();
         files
             .insert("packages/preview/cetz/0.5.3/lib.typ", bytes(""));
@@ -121,17 +121,14 @@ mod tests {
     }
 
     #[test]
-    fn a_file_handed_over_comes_before_the_disk() {
+    fn an_inserted_file_overrides_the_disk() {
         let mut files = VelystFiles::default();
         let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let manifest = crate_dir.join("Cargo.toml");
         let on_disk = std::fs::read(&manifest).unwrap();
 
-        files.insert(manifest.clone(), bytes("handed over"));
-        assert_eq!(
-            files.read(&manifest).unwrap(),
-            bytes("handed over")
-        );
+        files.insert(manifest.clone(), bytes("inserted"));
+        assert_eq!(files.read(&manifest).unwrap(), bytes("inserted"));
         assert!(files.remove(&manifest));
         assert_eq!(
             files.read(&manifest).unwrap(),

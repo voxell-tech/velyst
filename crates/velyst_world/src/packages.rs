@@ -31,13 +31,13 @@ pub(crate) fn package_dir(
     let relative = Path::new(spec.namespace.as_str())
         .join(spec.name.as_str())
         .join(spec.version.to_string());
-    let kept = packages
+    let found = packages
         .bundled
         .iter()
         .chain(&packages.cache)
         .map(|dir| dir.join(&relative))
         .find(|dir| files.is_dir(dir));
-    if let Some(dir) = kept {
+    if let Some(dir) = found {
         return Ok(dir);
     }
 
@@ -74,7 +74,7 @@ static DOWNLOADING: Mutex<()> = Mutex::new(());
 
 /// The largest package download accepted.
 #[cfg(not(target_arch = "wasm32"))]
-const MOST_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_PACKAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Downloads a package from `packages.typst.org` and extracts it into
 /// `dest`.
@@ -116,7 +116,7 @@ fn download_package(
     let mut body = Vec::new();
     response
         .into_reader()
-        .take(MOST_PACKAGE_BYTES)
+        .take(MAX_PACKAGE_BYTES)
         .read_to_end(&mut body)
         .map_err(|e| FileError::Package(failed(&e)))?;
 

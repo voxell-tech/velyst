@@ -63,11 +63,11 @@ fn imports_the_answer(world: &TypstWorld) -> bool {
 }
 
 #[test]
-fn an_import_handed_over_is_evaluated() {
+fn an_inserted_import_is_evaluated() {
     assert!(imports_the_answer(&Pieces::new().world()));
 }
 
-fn hand_over_package(
+fn insert_package(
     files: &mut VelystFiles,
     dir: &Path,
     greeting: &str,
@@ -112,17 +112,13 @@ fn a_bundled_package_comes_before_the_cache() {
         ("packages/preview/handed/0.1.0", "cached"),
         ("bundled/preview/handed/0.1.0", "bundled"),
     ] {
-        hand_over_package(
-            &mut pieces.files,
-            Path::new(dir),
-            greeting,
-        );
+        insert_package(&mut pieces.files, Path::new(dir), greeting);
     }
     assert_eq!(greeting(&pieces.world()), "bundled");
 }
 
 #[test]
-fn a_package_handed_over_is_imported_without_a_download() {
+fn an_inserted_package_is_imported_without_a_download() {
     let mut pieces = Pieces::new();
     let package = Path::new("packages/preview/handed/0.1.0");
     pieces.files.insert(
@@ -169,7 +165,7 @@ fn worker_threads_compile_with_borrowed_pieces() {
 }
 
 #[test]
-fn a_system_compile_reads_a_file_handed_over_after_the_last_one() {
+fn a_system_compile_reads_a_file_inserted_after_the_last_one() {
     use bevy_ecs::system::RunSystemOnce;
 
     let mut world = bevy_ecs::world::World::new();
@@ -309,7 +305,7 @@ fn a_file_evaluated_before_is_imported_as_it_is_now() {
 }
 
 #[test]
-fn threads_compiling_one_file_each_see_their_own_version() {
+fn threads_compiling_one_file_each_read_their_own_version() {
     let pieces = Pieces::new();
     std::thread::scope(|scope| {
         for thread in 0..8 {
