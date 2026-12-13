@@ -72,9 +72,35 @@ pub struct VelystSourceEvaluated(pub AssetId<VelystSource>);
 #[derive(Resource, Default, Deref, DerefMut)]
 pub struct VelystModules(HashMap<AssetId<VelystSource>, Module>);
 
-/// A Typst [`Source`] file loaded from disk.
+/// A Typst [`Source`]: a `.typ` file loaded as an asset, or one an
+/// app writes while it runs ([`VelystSource::new`]).
 #[derive(Asset, TypePath, Deref)]
 pub struct VelystSource(pub(super) Source);
+
+impl VelystSource {
+    /// The source `text` at `path` in the project, as a loaded file
+    /// would be: a plain relative path such as `typst/ui.typ`.
+    pub fn new(
+        path: impl AsRef<Path>,
+        text: impl Into<String>,
+    ) -> io::Result<Self> {
+        let path = typst_path(path.as_ref())?;
+        let id = FileId::new(RootedPath::new(
+            typst::syntax::VirtualRoot::Project,
+            VirtualPath::new(&path).map_err(|e| {
+                io::Error::new(io::ErrorKind::InvalidInput, e)
+            })?,
+        ));
+        Ok(Self(Source::new(id, text.into())))
+    }
+
+    /// Replaces the text. Changed through
+    /// [`Assets::get_mut`](bevy::asset::Assets::get_mut), the source is
+    /// evaluated again and the functions from it compile again.
+    pub fn set_text(&mut self, text: &str) {
+        self.0.replace(text);
+    }
+}
 
 #[derive(Default, TypePath)]
 pub struct VelystSourceLoader;
@@ -94,19 +120,7 @@ impl AssetLoader for VelystSourceLoader {
     ) -> Result<Self::Asset, Self::Error> {
         let mut text = String::new();
         reader.read_to_string(&mut text).await?;
-
-        let path = typst_path(load_context.path().path())?;
-        let source = Source::new(
-            FileId::new(RootedPath::new(
-                typst::syntax::VirtualRoot::Project,
-                VirtualPath::new(&path).map_err(|e| {
-                    io::Error::new(io::ErrorKind::InvalidInput, e)
-                })?,
-            )),
-            text,
-        );
-
-        Ok(VelystSource(source))
+        VelystSource::new(load_context.path().path(), text)
     }
 
     fn extensions(&self) -> &[&str] {
@@ -197,34 +211,75 @@ mod tests {
                 Visibility::default(),
             ))
             .id();
-        let shown_text = |app: &mut App| {
-            let content = app
-                .world()
-                .get::<VelystContent>(shown)
-                .unwrap()
-                .0
-                .clone();
-            app.world_mut()
-                .run_system_once(move |world: VelystWorld| {
-                    let region = Region::new(
-                        Size::splat(Abs::pt(200.0)),
-                        Axes::splat(false),
-                    );
-                    text_of(
-                        &world
-                            .layout_frame(&content, region)
-                            .unwrap(),
-                    )
-                })
-                .unwrap()
-        };
         app.update();
         app.update();
-        assert_eq!(shown_text(&mut app), "old");
+        assert_eq!(laid_out_text(&mut app, shown), "old");
 
         hand_over(&mut app, "new");
         app.update();
-        assert_eq!(shown_text(&mut app), "new");
+        assert_eq!(laid_out_text(&mut app, shown), "new");
+    }
+
+    #[test]
+    fn a_function_shows_a_source_written_while_the_app_runs() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            VelystWorldPlugin::default(),
+            TypstAssetPlugin,
+        ))
+        .register_typst_func::<MainFunc>();
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<VelystSource>>()
+            .add(
+                VelystSource::new(
+                    "written.typ",
+                    "#let main() = [one]",
+                )
+                .unwrap(),
+            );
+        let shown = app
+            .world_mut()
+            .spawn((
+                VelystFunc::new(handle.clone(), MainFunc {}),
+                Visibility::default(),
+            ))
+            .id();
+        app.update();
+        app.update();
+        assert_eq!(laid_out_text(&mut app, shown), "one");
+
+        app.world_mut()
+            .resource_mut::<Assets<VelystSource>>()
+            .get_mut(&handle)
+            .unwrap()
+            .set_text("#let main() = [two]");
+        app.update();
+        app.update();
+        assert_eq!(laid_out_text(&mut app, shown), "two");
+    }
+
+    /// The text of the function on `shown`, laid out.
+    fn laid_out_text(app: &mut App, shown: Entity) -> String {
+        let content = app
+            .world()
+            .get::<VelystContent>(shown)
+            .unwrap()
+            .0
+            .clone();
+        app.world_mut()
+            .run_system_once(move |world: VelystWorld| {
+                let region = Region::new(
+                    Size::splat(Abs::pt(200.0)),
+                    Axes::splat(false),
+                );
+                text_of(
+                    &world.layout_frame(&content, region).unwrap(),
+                )
+            })
+            .unwrap()
     }
 
     fn text_of(frame: &Frame) -> String {
