@@ -44,7 +44,7 @@ usvg = { version = "0.47.0", default-features = false, features = ["text"] }
 image = { version = "0.25", default-features = false }
 # Other
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-ureq = "2"
+ureq = "3"
 flate2 = "1"
 tar = "0.4"
 hashbrown = "0.17"
