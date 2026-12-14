@@ -1,4 +1,5 @@
 use bevy::camera::primitives::Aabb;
+use bevy::camera::visibility::NoAutoAabb;
 use bevy::prelude::*;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
@@ -40,6 +41,7 @@ impl Plugin for VelystRendererPlugin {
                 (
                     render_ui_scene,
                     render_world_scene,
+                    update_world_bounds,
                     render_ui_kanva,
                     render_world_kanva,
                 )
@@ -173,7 +175,6 @@ fn layout_world_content(
             &mut VelystFrame,
             &WorldScene,
             &Visibility,
-            &mut Aabb,
         ),
         (
             Or<(
@@ -185,7 +186,7 @@ fn layout_world_content(
         ),
     >,
 ) {
-    for (content, mut task, mut scene, world_scene, viz, mut aabb) in
+    for (content, mut task, mut scene, world_scene, viz) in
         q_contents.iter_mut()
     {
         if viz == Visibility::Hidden {
@@ -205,12 +206,7 @@ fn layout_world_content(
         if let Some(frame) =
             task.lay_out(&world, *compile, &content.0, region)
         {
-            apply_world_frame(
-                frame,
-                world_scene,
-                &mut scene,
-                &mut aabb,
-            );
+            scene.0 = Some(frame);
         }
     }
 }
@@ -218,37 +214,45 @@ fn layout_world_content(
 /// Applies the results of finished world layout tasks.
 fn apply_world_layouts(
     world: VelystWorld,
-    mut q_tasks: Query<(
-        &mut LayoutTask,
-        &mut VelystFrame,
-        &WorldScene,
-        &mut Aabb,
-    )>,
+    mut q_tasks: Query<
+        (&mut LayoutTask, &mut VelystFrame),
+        With<WorldScene>,
+    >,
 ) {
-    for (mut task, mut scene, world_scene, mut aabb) in
-        q_tasks.iter_mut()
-    {
+    for (mut task, mut scene) in q_tasks.iter_mut() {
         if let Some(frame) = task.poll(&world) {
-            apply_world_frame(
-                frame,
-                world_scene,
-                &mut scene,
-                &mut aabb,
-            );
+            scene.0 = Some(frame);
         }
     }
 }
 
-fn apply_world_frame(
-    frame: Frame,
-    world_scene: &WorldScene,
-    scene: &mut VelystFrame,
-    aabb: &mut Aabb,
+/// Sets each world scene's [`Aabb`] to the bounds of its frame, so
+/// Bevy culls the scene by the page instead of the default empty
+/// bounds `bevy_vello` inserts. Skips entities with [`NoAutoAabb`].
+fn update_world_bounds(
+    mut q_scenes: Query<
+        (&VelystFrame, &WorldScene, &mut Aabb),
+        (
+            Or<(
+                Changed<VelystFrame>,
+                Changed<WorldScene>,
+                Added<Aabb>,
+            )>,
+            Without<NoAutoAabb>,
+        ),
+    >,
 ) {
+    for (scene, world_scene, mut aabb) in q_scenes.iter_mut() {
+        let Some(frame) = &scene.0 else { continue };
+        *aabb = frame_aabb(frame, world_scene.anchor);
+    }
+}
+
+/// The bounds of `frame` drawn at `anchor`.
+fn frame_aabb(frame: &Frame, anchor: Vec2) -> Aabb {
     let frame_size = frame.size();
     let width = frame_size.x.to_pt() as f32;
     let height = frame_size.y.to_pt() as f32;
-    let anchor = world_scene.anchor;
 
     // Bevy_vello flips Y when rendering world scenes, so the
     // scene occupies [0, width] × [0, -height] in
@@ -260,11 +264,10 @@ fn apply_world_frame(
         0.0,
     );
     let half_extents = Vec3A::new(width / 2.0, height / 2.0, 0.0);
-    *aabb = Aabb {
+    Aabb {
         center,
         half_extents,
-    };
-    scene.0 = Some(frame);
+    }
 }
 
 /// An entity's in-flight layout task, and the latest layout requested
@@ -666,6 +669,37 @@ mod tests {
             ))
             .id();
         (app, shown)
+    }
+
+    #[test]
+    fn a_world_scene_s_bounds_are_its_frame_s() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            VelystPlugin,
+        ));
+        let size = Size::new(Abs::pt(100.0), Abs::pt(50.0));
+        let scene = app
+            .world_mut()
+            .spawn((
+                WorldScene::default(),
+                VelystFrame(Some(Frame::hard(size))),
+                Aabb::default(),
+            ))
+            .id();
+        app.update();
+        let aabb = app.world().get::<Aabb>(scene).unwrap();
+        assert_eq!(aabb.center, Vec3A::new(50.0, -25.0, 0.0));
+        assert_eq!(aabb.half_extents, Vec3A::new(50.0, 25.0, 0.0));
+
+        app.world_mut()
+            .get_mut::<WorldScene>(scene)
+            .unwrap()
+            .anchor = Vec2::splat(0.5);
+        app.update();
+        let aabb = app.world().get::<Aabb>(scene).unwrap();
+        assert_eq!(aabb.center, Vec3A::ZERO);
     }
 
     fn shown_text(app: &App, shown: Entity) -> Option<String> {
