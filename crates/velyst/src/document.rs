@@ -25,12 +25,12 @@ impl<T> Default for VelystDocumentPlugin<T> {
 
 impl<T: ProcessDocument> Plugin for VelystDocumentPlugin<T> {
     fn build(&self, app: &mut App) {
-        app.init_resource::<VelystCompile>().add_systems(
-            PostUpdate,
-            (apply_documents::<T>, compile_documents::<T>)
-                .chain()
-                .in_set(VelystSet::Compile),
-        );
+        app.init_resource::<VelystCompile>()
+            .add_systems(
+                PostUpdate,
+                compile_documents::<T>.in_set(VelystSet::Compile),
+            )
+            .add_observer(reset_task::<T>);
     }
 }
 
@@ -77,33 +77,54 @@ impl<T: ProcessDocument> Default for DocumentTask<T> {
     }
 }
 
+/// Inserts the outputs of completed compiles, then compiles each
+/// changed document, or spawns the document queued behind a completed
+/// compile. A changed document replaces the queued one.
 fn compile_documents<T: ProcessDocument>(
     mut commands: Commands,
     world: VelystWorld,
     compile: Res<VelystCompile>,
-    mut q_documents: Query<
-        (Entity, &VelystDocument<T>, &mut DocumentTask<T>),
-        Changed<VelystDocument<T>>,
-    >,
+    mut q_documents: Query<(
+        Entity,
+        Ref<VelystDocument<T>>,
+        &mut DocumentTask<T>,
+    )>,
 ) {
     for (entity, document, mut task) in q_documents.iter_mut() {
+        if let Some(output) =
+            task.running.as_mut().and_then(check_ready)
+        {
+            task.running = None;
+            commands.entity(entity).try_insert(output);
+        }
+
+        if !document.is_changed() {
+            if task.running.is_none()
+                && let Some(next) = task.next.take()
+            {
+                task.running =
+                    Some(spawn_compile(world.to_owned_world(), next));
+            }
+            continue;
+        }
+
+        let document = VelystDocument::clone(&document);
         match *compile {
             VelystCompile::Synchronous => {
                 // An in-flight task's output would be stale.
                 *task = DocumentTask::default();
-                let output = compile_document(
-                    &world.typst(),
-                    document.clone(),
-                );
+                let output =
+                    compile_document(&world.typst(), document);
                 commands.entity(entity).try_insert(output);
             }
             VelystCompile::Asynchronous => {
                 if task.running.is_some() {
-                    task.next = Some(document.clone());
+                    task.next = Some(document);
                 } else {
+                    task.next = None;
                     task.running = Some(spawn_compile(
                         world.to_owned_world(),
-                        document.clone(),
+                        document,
                     ));
                 }
             }
@@ -111,23 +132,15 @@ fn compile_documents<T: ProcessDocument>(
     }
 }
 
-/// Inserts the outputs of completed compiles, and spawns the queued
-/// ones.
-fn apply_documents<T: ProcessDocument>(
-    mut commands: Commands,
-    world: VelystWorld,
-    mut q_tasks: Query<(Entity, &mut DocumentTask<T>)>,
+/// Drops the in-flight and queued compiles of a removed
+/// [`VelystDocument<T>`], so their outputs are not inserted and the
+/// document inserted again compiles from an empty task.
+fn reset_task<T: ProcessDocument>(
+    remove: On<Remove<VelystDocument<T>>>,
+    mut q_tasks: Query<&mut DocumentTask<T>>,
 ) {
-    for (entity, mut task) in q_tasks.iter_mut() {
-        let Some(output) =
-            task.running.as_mut().and_then(check_ready)
-        else {
-            continue;
-        };
-        task.running = task.next.take().map(|document| {
-            spawn_compile(world.to_owned_world(), document)
-        });
-        commands.entity(entity).try_insert(output);
+    if let Ok(mut task) = q_tasks.get_mut(remove.entity) {
+        *task = DocumentTask::default();
     }
 }
 
@@ -315,5 +328,62 @@ mod tests {
         drop(closed);
 
         update_until(&mut app, |_| Arc::strong_count(&token) == 1);
+    }
+
+    #[test]
+    fn a_document_changed_as_a_compile_completes_replaces_the_queued_one()
+     {
+        let input = Version::new(1);
+        let gate = input.gate.clone();
+        let closed = gate.lock().unwrap();
+        let (mut app, entity) =
+            document_app(VelystCompile::Asynchronous, input);
+        app.update();
+        set_number(&mut app, entity, 2);
+        app.update();
+        drop(closed);
+        let finished = |app: &App| {
+            app.world()
+                .get::<DocumentTask<Version>>(entity)
+                .and_then(|task| task.running.as_ref())
+                .is_some_and(Task::is_finished)
+        };
+        while !finished(&app) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        set_number(&mut app, entity, 3);
+
+        update_until(&mut app, |app| {
+            shown_number(app, entity) == Some(3)
+        });
+        assert_eq!(app.world().resource::<History>().0, [1, 3]);
+    }
+
+    #[test]
+    fn a_removed_document_s_compile_output_is_dropped() {
+        let input = Version::new(1);
+        let token = input.token.clone();
+        let gate = input.gate.clone();
+        let closed = gate.lock().unwrap();
+        let (mut app, entity) =
+            document_app(VelystCompile::Asynchronous, input);
+        app.update();
+        app.world_mut()
+            .entity_mut(entity)
+            .remove::<VelystDocument<Version>>();
+        app.update();
+        drop(closed);
+
+        update_until(&mut app, |_| Arc::strong_count(&token) == 1);
+        assert_eq!(shown_number(&app, entity), None);
+
+        app.world_mut().entity_mut(entity).insert(VelystDocument {
+            document: document(4),
+            input: Version::new(4),
+        });
+        update_until(&mut app, |app| {
+            shown_number(app, entity) == Some(4)
+        });
+        assert_eq!(app.world().resource::<History>().0, [4]);
     }
 }

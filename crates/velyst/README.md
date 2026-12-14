@@ -67,7 +67,7 @@ typst_func!(
 );
 ```
 
-*Associated example [here](./examples/center_box.rs)!*
+*Associated example [here](https://github.com/voxell-tech/velyst/blob/main/examples/velyst_demo/examples/center_box.rs)!*
 
 ## Asynchronous compilation
 
@@ -118,7 +118,7 @@ App::new().add_plugins((
 ));
 ```
 
-*Associated example [here](./examples/velyst_demo/examples/document.rs)!*
+*Associated example [here](https://github.com/voxell-tech/velyst/blob/main/examples/velyst_demo/examples/document.rs)!*
 
 ## Interactions
 
@@ -126,7 +126,7 @@ Velyst is also compatible with `bevy_ui` interactions.
 
 ![game ui](./.github/assets/game_ui.png)
 
-*Associated example [here](./examples/game_ui.rs)!*
+*Associated example [here](https://github.com/voxell-tech/velyst/blob/main/examples/velyst_demo/examples/game_ui.rs)!*
 
 ## Join the community!
 
