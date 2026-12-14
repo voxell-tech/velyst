@@ -243,7 +243,7 @@ fn read(files: &VelystFiles, path: &Path) -> FileResult<Bytes> {
 }
 
 /// Decode UTF-8 with an optional BOM.
-fn decode_utf8(buf: &[u8]) -> FileResult<&str> {
+pub(crate) fn decode_utf8(buf: &[u8]) -> FileResult<&str> {
     // Remove UTF-8 BOM.
     Ok(std::str::from_utf8(
         buf.strip_prefix(b"\xef\xbb\xbf").unwrap_or(buf),

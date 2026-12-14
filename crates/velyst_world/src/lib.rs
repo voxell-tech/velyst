@@ -4,7 +4,8 @@
 //! [`VelystWorld`] compiles with those resources inside a system,
 //! [`TypstWorld`] compiles with borrowed references to them, and
 //! [`OwnedTypstWorld`] holds owned handles to them for compiling on
-//! another thread.
+//! another thread. [`TypstWorld::compile`] compiles a whole
+//! [`TypstDocument`] whose own files are served ahead of the world's.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,6 +33,7 @@ use typst::utils::{LazyHash, Protected};
 use typst::{Library, LibraryExt};
 
 mod diagnostic;
+mod document;
 mod files;
 mod fonts;
 mod packages;
@@ -40,10 +42,12 @@ mod slots;
 mod tests;
 
 pub use diagnostic::{Diagnostic, Location};
+pub use document::{FileResolver, TypstDocument};
 pub use files::VelystFiles;
 pub use fonts::{FontSlot, TypstFonts};
 pub use packages::TypstPackages;
 pub use slots::TypstFileSlots;
+pub use typst_layout::PagedDocument;
 
 /// Inserts the world's resources, keeping any the app already has,
 /// and updates [`TypstDateTime`] once per second.
