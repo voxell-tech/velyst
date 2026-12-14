@@ -363,7 +363,11 @@ fn render_world_scene(
     mut q_scenes: Query<
         (&VelystFrame, &WorldScene, &mut VelloScene2d, &Visibility),
         (
-            Or<(Changed<VelystFrame>, Changed<Visibility>)>,
+            Or<(
+                Changed<VelystFrame>,
+                Changed<Visibility>,
+                Changed<WorldScene>,
+            )>,
             With<WorldScene>,
             Without<VelystKanva>,
         ),
@@ -432,7 +436,11 @@ fn render_world_kanva(
             &Visibility,
         ),
         (
-            Or<(Changed<VelystKanva>, Changed<Visibility>)>,
+            Or<(
+                Changed<VelystKanva>,
+                Changed<Visibility>,
+                Changed<WorldScene>,
+            )>,
             With<WorldScene>,
         ),
     >,
@@ -672,7 +680,8 @@ mod tests {
     }
 
     #[test]
-    fn a_world_scene_s_bounds_are_its_frame_s() {
+    fn a_world_scene_s_bounds_and_drawing_follow_its_frame_and_anchor()
+     {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -697,9 +706,19 @@ mod tests {
             .get_mut::<WorldScene>(scene)
             .unwrap()
             .anchor = Vec2::splat(0.5);
+        let rendered = |app: &App| {
+            app.world()
+                .entity(scene)
+                .get_change_ticks::<VelloScene2d>()
+                .unwrap()
+                .changed
+        };
+        let before = rendered(&app);
         app.update();
         let aabb = app.world().get::<Aabb>(scene).unwrap();
         assert_eq!(aabb.center, Vec3A::ZERO);
+        // The scene is drawn again at the new anchor.
+        assert_ne!(rendered(&app), before);
     }
 
     fn shown_text(app: &App, shown: Entity) -> Option<String> {
