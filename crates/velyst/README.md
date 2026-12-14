@@ -67,7 +67,7 @@ typst_func!(
 );
 ```
 
-*Associated example [here](./examples/center_box.rs)!*
+*Associated example [here](https://github.com/voxell-tech/velyst/blob/main/examples/velyst_demo/examples/center_box.rs)!*
 
 ## Asynchronous compilation
 
@@ -79,13 +79,54 @@ one or more frames later. To compile synchronously instead:
 app.insert_resource(VelystCompile::Synchronous);
 ```
 
+## Whole documents
+
+`VelystDocument<T>` compiles a whole Typst document on an entity: a main
+source, files served ahead of the world's, and optionally a
+`FileResolver` for files the world does not have. Each compile runs on
+the async compute task pool, one per entity at a time; a document
+changed while its entity compiles is compiled next, skipping the
+versions in between. `T` post-processes the compile on the task's
+thread and returns the component inserted on the entity.
+
+```rust no_run
+use bevy::prelude::*;
+use velyst::prelude::*;
+
+#[derive(Clone)]
+struct PageCount;
+
+#[derive(Component)]
+struct Pages(usize);
+
+impl ProcessDocument for PageCount {
+    type Output = Pages;
+
+    fn process(
+        self,
+        _: &TypstDocument,
+        compiled: Compiled<PagedDocument>,
+    ) -> Pages {
+        Pages(compiled.output.map_or(0, |document| document.pages().len()))
+    }
+}
+
+App::new().add_plugins((
+    DefaultPlugins,
+    velyst::VelystPlugin,
+    VelystDocumentPlugin::<PageCount>::default(),
+));
+```
+
+*Associated example [here](https://github.com/voxell-tech/velyst/blob/main/examples/velyst_demo/examples/document.rs)!*
+
 ## Interactions
 
 Velyst is also compatible with `bevy_ui` interactions.
 
 ![game ui](./.github/assets/game_ui.png)
 
-*Associated example [here](./examples/game_ui.rs)!*
+*Associated example [here](https://github.com/voxell-tech/velyst/blob/main/examples/velyst_demo/examples/game_ui.rs)!*
 
 ## Join the community!
 

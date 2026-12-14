@@ -14,6 +14,9 @@ pub use velyst_world;
 
 pub mod prelude {
     pub use crate::asset::{VelystModules, VelystSource};
+    pub use crate::document::{
+        ProcessDocument, VelystDocument, VelystDocumentPlugin,
+    };
     pub use crate::ext::{ScopeError, ScopeExt, UnitExt};
     pub use crate::func::{
         TypstFunc, TypstFuncAppExt, TypstValue, VelystContent,
@@ -28,10 +31,14 @@ pub mod prelude {
     pub use typst::foundations::NativeElement;
     pub use typst::layout::Abs;
     pub use typst::visualize as viz;
-    pub use velyst_world::{TypstFonts, VelystFiles, VelystWorld};
+    pub use velyst_world::{
+        Compiled, PagedDocument, TypstDocument, TypstFonts,
+        VelystFiles, VelystWorld,
+    };
 }
 
 pub mod asset;
+pub mod document;
 pub mod ext;
 pub mod func;
 pub mod renderer;
@@ -104,7 +111,8 @@ pub enum VelystCompile {
 pub enum VelystSet {
     /// Custom data preparation before compilation should happen here.
     PrepareFunc,
-    /// Compile [`func::VelystFunc`] into [`func::VelystContent`].
+    /// Compile [`func::VelystFunc`] into [`func::VelystContent`], and
+    /// [`document::VelystDocument`]s into their outputs.
     ///
     /// One system per registered [`func::TypstFunc`] type runs here.
     Compile,

@@ -47,12 +47,15 @@ impl Pieces {
     }
 }
 
-fn main_typ(text: &str) -> Source {
-    let id = FileId::new(RootedPath::new(
+fn project_file(path: &str) -> FileId {
+    FileId::new(RootedPath::new(
         VirtualRoot::Project,
-        VirtualPath::new("main.typ").unwrap(),
-    ));
-    Source::new(id, text.into())
+        VirtualPath::new(path).unwrap(),
+    ))
+}
+
+fn main_typ(text: &str) -> Source {
+    Source::new(project_file("main.typ"), text.into())
 }
 
 fn imports_the_answer(world: &TypstWorld) -> bool {
@@ -329,4 +332,66 @@ fn threads_compiling_one_file_each_read_their_own_version() {
             });
         }
     });
+}
+
+#[test]
+fn a_document_s_files_come_before_the_world_s() {
+    let pieces = Pieces::new();
+    let mut document = TypstDocument::new(main_typ(
+        "#import \"lib.typ\": answer
+#assert.eq(answer, 7)
+#assert.eq(json(\"state.json\").count, 3)",
+    ));
+    document.files.insert(
+        project_file("lib.typ"),
+        Bytes::new(b"#let answer = 7"),
+    );
+    document.files.insert(
+        project_file("state.json"),
+        Bytes::new(br#"{"count": 3}"#),
+    );
+    let compiled = pieces.world().compile(&document);
+    assert!(compiled.output.is_ok(), "{:?}", compiled.output.err());
+}
+
+/// Serves `#let answer = 9` for every file.
+struct Nines;
+
+impl FileResolver for Nines {
+    fn file(&self, _: FileId) -> FileResult<Bytes> {
+        Ok(Bytes::new(b"#let answer = 9"))
+    }
+}
+
+#[test]
+fn the_resolver_reads_only_files_the_world_lacks() {
+    let pieces = Pieces::new();
+    let mut document = TypstDocument::new(main_typ(
+        "#import \"lib.typ\": answer as world
+#import \"/user/data.typ\": answer as resolved
+#assert.eq((world, resolved), (42, 9))",
+    ));
+    document.resolver = Some(Arc::new(Nines));
+    let compiled = pieces.world().compile(&document);
+    assert!(compiled.output.is_ok(), "{:?}", compiled.output.err());
+}
+
+#[test]
+fn an_error_in_a_document_s_file_is_on_its_line() {
+    let pieces = Pieces::new();
+    let mut document =
+        TypstDocument::new(main_typ("#include \"obj.typ\""));
+    document.files.insert(
+        project_file("obj.typ"),
+        Bytes::new(b"Hello\n#let y = (1 +"),
+    );
+    let errors = pieces
+        .world()
+        .compile(&document)
+        .output
+        .expect_err("obj.typ has an error");
+    let location = errors[0].location.as_ref().expect("a location");
+    assert_eq!(location.file, project_file("obj.typ"));
+    assert_eq!(location.line, 2);
+    assert_eq!(location.text, "#let y = (1 +");
 }
