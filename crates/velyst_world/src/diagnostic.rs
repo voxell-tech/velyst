@@ -19,6 +19,9 @@ pub struct Diagnostic {
     /// Where it was raised, when that is not its location.
     pub raised_in: Option<Location>,
     pub hints: Vec<EcoString>,
+    /// The diagnostic Typst raised, with its spans and trace, for an
+    /// app that locates it by rules of its own.
+    pub typst: SourceDiagnostic,
 }
 
 /// A place in a file, with the text of its line.
@@ -69,6 +72,7 @@ pub(crate) fn diagnose(
             .iter()
             .map(|hint| hint.v.clone())
             .collect(),
+        typst: diagnostic.clone(),
     }
 }
 

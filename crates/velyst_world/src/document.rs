@@ -42,9 +42,9 @@ impl TypstDocument {
 /// compile, which holds Typst's memoization cache: a read that blocks
 /// also blocks `comemo::evict` until it returns.
 pub trait FileResolver: Send + Sync {
-    /// The bytes of `id`'s file, or [`FileError::NotFound`] for a
-    /// file it does not serve.
-    fn file(&self, id: FileId) -> FileResult<Bytes>;
+    /// The bytes of `id`'s file, or `None` for a file it does not
+    /// serve, which keeps the world's error.
+    fn file(&self, id: FileId) -> Option<FileResult<Bytes>>;
 }
 
 impl TypstWorld<'_> {
@@ -80,12 +80,13 @@ impl DocumentWorld<'_, '_> {
         read: FileResult<T>,
         make: impl FnOnce(Bytes) -> FileResult<T>,
     ) -> FileResult<T> {
-        match (read, &self.document.resolver) {
-            (Err(FileError::NotFound(_)), Some(resolver)) => {
-                resolver.file(id).and_then(make)
-            }
-            (read, _) => read,
+        if let (Err(FileError::NotFound(_)), Some(resolver)) =
+            (&read, &self.document.resolver)
+            && let Some(resolved) = resolver.file(id)
+        {
+            return resolved.and_then(make);
         }
+        read
     }
 }
 
