@@ -358,8 +358,8 @@ fn a_document_s_files_come_before_the_world_s() {
 struct Nines;
 
 impl FileResolver for Nines {
-    fn file(&self, _: FileId) -> FileResult<Bytes> {
-        Ok(Bytes::new(b"#let answer = 9"))
+    fn file(&self, _: FileId) -> Option<FileResult<Bytes>> {
+        Some(Ok(Bytes::new(b"#let answer = 9")))
     }
 }
 
@@ -374,6 +374,34 @@ fn the_resolver_reads_only_files_the_world_lacks() {
     document.resolver = Some(Arc::new(Nines));
     let compiled = pieces.world().compile(&document);
     assert!(compiled.output.is_ok(), "{:?}", compiled.output.err());
+}
+
+/// Serves no file.
+struct Nothing;
+
+impl FileResolver for Nothing {
+    fn file(&self, _: FileId) -> Option<FileResult<Bytes>> {
+        None
+    }
+}
+
+#[test]
+fn a_file_the_resolver_does_not_serve_keeps_the_world_s_error() {
+    let pieces = Pieces::new();
+    let mut document =
+        TypstDocument::new(main_typ("#import \"missing.typ\""));
+    document.resolver = Some(Arc::new(Nothing));
+    let errors = pieces
+        .world()
+        .compile(&document)
+        .output
+        .expect_err("missing.typ is missing");
+    let searched = pieces.root.join("missing.typ");
+    assert!(
+        errors[0].message.contains(&searched.display().to_string()),
+        "{}",
+        errors[0].message
+    );
 }
 
 #[test]
@@ -394,4 +422,8 @@ fn an_error_in_a_document_s_file_is_on_its_line() {
     assert_eq!(location.file, project_file("obj.typ"));
     assert_eq!(location.line, 2);
     assert_eq!(location.text, "#let y = (1 +");
+    assert_eq!(
+        errors[0].typst.span.id(),
+        Some(project_file("obj.typ"))
+    );
 }
