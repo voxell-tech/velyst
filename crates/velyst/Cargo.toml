@@ -16,10 +16,17 @@ kanva = { workspace = true }
 kanva_typst = { workspace = true }
 velyst_world = { workspace = true }
 
-bevy = { workspace = true, features = ["2d"] }
+# Only what Velyst uses itself: its assets, a camera's culling box and UI
+# layout. bevy_vello brings the 2D renderer.
+bevy = { workspace = true, features = ["bevy_asset", "bevy_camera", "bevy_ui"] }
 bevy_vello = { workspace = true, features = ["svg"] }
 typst = { workspace = true }
 smallvec = { workspace = true }
+
+# Compiles run on Bevy's async compute pool, which needs its own threads
+# to make progress between updates (a browser runs them on its event loop).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bevy = { workspace = true, features = ["multi_threaded"] }
 
 [features]
 default = ["embed-fonts"]
